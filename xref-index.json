@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "project": "agent-spec",
+  "maintainer_repo": "AIKitLLC/agent-spec-maintainer",
+  "upstream_repo": "oracle/agent-spec",
+  "fork_repo": "tuannx/agent-spec",
+  "entries": []
+}

@@ -175,7 +175,7 @@ def simulate_prefix_cache_hit_rate(
             turn=turn,
             max_turns=total_turns,
             edits_applied=min(turn // 10, 3),
-            max_files=15,
+            max_files=50,
         )
         turn_messages = [*history, {"role": "user", "content": cursor}]
         payload = build_chat_completion_payload(

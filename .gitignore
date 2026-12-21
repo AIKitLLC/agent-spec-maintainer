@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.dogfood-venv/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.DS_Store
+.env
+.env.*
+!.env.example
+triage-state/

@@ -1,0 +1,117 @@
+schema_version: "1.0"
+project: "agent-spec"
+language: "python"
+lang_tag: "PY"
+maintainer_repo: "AIKitLLC/agent-spec-maintainer"
+upstream_repo: "oracle/agent-spec"
+fork_repo: "tuannx/agent-spec"
+upstream_automation: false
+
+llm_provider:
+  provider: "meta-model-api"
+  base_url: "https://api.meta.ai/v1"
+  default_model: "muse-ember-1.1"
+  model_chain:
+    - "muse-ember-1.1"
+    - "muse-ember-1.0"
+  api_key_envs:
+    - "META_API_KEY"
+    - "MODEL_API_KEY"
+  models_env: "OSM_META_MODELS"
+  max_output_tokens: 262144
+  omit_json_object_response_format: true
+  fallback_providers:
+    - "openrouter"
+    - "gemini"
+
+dogfood:
+  runtime_name: "pyagentspec"
+  runtime_artifact: ".dogfood-venv"
+  fork_env_var: "AGENTSPEC_FORK_DIR"
+  manifest_path: "triage-state/runtime-manifest.json"
+  drift_detection:
+    check_git_head_sha: true
+    check_source_tree_hash: true
+    check_upstream_lag: true
+    watched_paths:
+      - "pyagentspec/src"
+      - "pyagentspec/pyproject.toml"
+      - "tsagentspec/src"
+      - "bandit.yaml"
+  lifecycle_commands:
+    build_fork_runtime: "bash scripts/link-fork-agent-spec.sh --mode rebuild-and-rerun"
+    link_or_install_runtime: "bash scripts/link-fork-agent-spec.sh --mode link"
+    build_maintainer: "python3 -m compileall -q agentspec_maintainer rul_codegraph_mcp"
+    run_maintainer_selfcheck: "python3 -m agentspec_maintainer --mode selfcheck"
+    run_maintainer_improve: "python3 -m agentspec_maintainer --mode codegraph-improve"
+  self_rebuild_policy:
+    auto_rebuild_on_drift: true
+    rerun_after_patch: true
+    max_generations: 3
+    rollback_on_gate_failure: true
+
+rul_codegraph_mcp:
+  enabled: true
+  binary_path: "~/.local/bin/rulite-mcp"
+  bootstrap_script: "scripts/build-rulite-mcp.sh"
+  ingest_lang: "python"
+  receipt_path: "triage-state/benchmarks/codegraph-receipt.json"
+  mandatory_turn1_blast_radius: true
+  blast_radius_k: 5
+  blast_radius_hops: 2
+  max_blast_radius_nodes: 800
+  min_codegraph_calls: 2
+  protected_hub_patterns:
+    - "pyagentspec.serialization"
+    - "pyagentspec.agent"
+    - "pyagentspec.tools"
+    - "tsagentspec.src"
+    - "agentspec_maintainer.spec"
+  seed_queries:
+    - "AgentSpecSerializer AgentSpecDeserializer roundtrip"
+    - "pyagentspec tsagentspec component schema parity"
+    - "bandit security eval exec shell"
+
+gates:
+  vital_required:
+    - "GATE-BUILD-TEST"
+    - "GATE-LINT-FORMAT"
+    - "GATE-ARCADE-L1-L2"
+    - "GATE-ARCADE-ATTEST"
+    - "GATE-REDTEAM-DOCTRINE"
+    - "GATE-DEFECT-PERSISTENCE-SYMMETRY"
+    - "GATE-DEFECT-MULTIPASS-GUARD"
+    - "GATE-DEFECT-EXCEPTION-CONTRACT"
+    - "GATE-DEFECT-OBSERVABILITY-TRAJECTORY"
+    - "GATE-RUL-CODEGRAPH"
+    - "GATE-DOGFOOD-SELFHOST"
+    - "GATE-SELF-REBUILD-RERUN"
+  extended_blocking:
+    - "GATE-PUBLIC-API-COMPAT"
+    - "GATE-SUPPLYCHAIN-HYGIENE"
+  thresholds:
+    max_new_cycles: 0
+    max_new_high_smells: 0
+    min_balanced_architecture_score_delta: 0.0
+    max_changed_files_per_task: 15
+    max_changed_lines_per_task: 400
+    max_changed_files_hard_cap: 35
+    max_changed_lines_hard_cap: 2000
+    max_blast_radius_nodes: 800
+    min_codegraph_calls: 2
+  custom_gates:
+    - id: "GATE-CUSTOM-AGENTSPEC-SERDE-ROUNDTRIP"
+      name: "AgentSpec lossless serialize/deserialize roundtrip"
+      blocking: true
+      description: "Verifies byte-equivalent AgentSpec serialize -> deserialize -> serialize round-trip (PROB-ALL-PERSISTENCE-ASYMMETRY)."
+      verify_cmd: "python3 -m agentspec_maintainer --mode selfcheck --only-gate GATE-CUSTOM-AGENTSPEC-SERDE-ROUNDTRIP"
+    - id: "GATE-CUSTOM-AGENTSPEC-PY-TS-SCHEMA-PARITY"
+      name: "AgentSpec pyagentspec <-> tsagentspec schema parity"
+      blocking: true
+      description: "Checks pyagentspec/ <-> tsagentspec/ component schema field parity when fork dir is present and validates maintainer AgentSpec schema offline."
+      verify_cmd: "python3 -m agentspec_maintainer --mode selfcheck --only-gate GATE-CUSTOM-AGENTSPEC-PY-TS-SCHEMA-PARITY"
+    - id: "GATE-CUSTOM-AGENTSPEC-SECURITY-BANDIT"
+      name: "AgentSpec AST security gate (bandit.yaml alignment)"
+      blocking: true
+      description: "AST check banning eval/exec/os.system/os.popen/shell=True and hardcoded secrets aligned with bandit.yaml."
+      verify_cmd: "python3 -m agentspec_maintainer --mode selfcheck --only-gate GATE-CUSTOM-AGENTSPEC-SECURITY-BANDIT"

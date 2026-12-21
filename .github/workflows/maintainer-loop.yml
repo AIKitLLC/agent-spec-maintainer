@@ -1,0 +1,60 @@
+name: AgentSpec Maintainer Loop
+
+# Strictly manual dispatch ONLY — zero cron/schedule triggers.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (selfcheck | rebuild-and-rerun | codegraph-improve)"
+        required: true
+        type: choice
+        default: selfcheck
+        options:
+          - selfcheck
+          - rebuild-and-rerun
+          - codegraph-improve
+      meta_models:
+        description: "Meta Model API Muse chain (default: muse-ember-1.1 on https://api.meta.ai/v1)"
+        required: false
+        type: string
+        default: "muse-ember-1.1,muse-ember-1.0"
+      dry_run:
+        description: "Dry run without mutating fork state"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintainer-loop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run-maintainer:
+    name: Run agent-spec-maintainer (manual)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      META_API_KEY: ${{ secrets.META_API_KEY }}
+      MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OSM_META_MODELS: ${{ inputs.meta_models || 'muse-ember-1.1,muse-ember-1.0' }}
+      MAINTAINER_MODE: ${{ inputs.mode }}
+      MAINTAINER_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Execute maintainer mode
+        run: |
+          set -euo pipefail
+          echo "Running mode=${MAINTAINER_MODE} dry_run=${MAINTAINER_DRY_RUN} meta_models=${OSM_META_MODELS}"
+          python3 -m agentspec_maintainer --mode "${MAINTAINER_MODE}"

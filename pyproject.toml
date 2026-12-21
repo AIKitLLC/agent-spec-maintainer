@@ -1,0 +1,32 @@
+# Copyright 2026 AI Kit LLC.
+# Licensed under the Apache License, Version 2.0.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-spec-maintainer"
+version = "0.1.0"
+description = "Autonomous self-dogfooding maintainer for oracle/agent-spec (fork: tuannx/agent-spec) using declarative AgentSpec, rul-codegraph MCP, Meta Muse 1.1, and 12 Vital Gates."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6.9", "jsonschema>=4.23", "pyyaml>=6.0"]
+
+[project.scripts]
+agent-spec-maintainer = "agentspec_maintainer.__main__:main"
+agent-spec-osm-mcp = "agentspec_maintainer.osm_mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["agentspec_maintainer*", "rul_codegraph_mcp*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

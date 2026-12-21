@@ -1,0 +1,318 @@
+{
+  "schema_version": "1.0",
+  "run_label": "wave5-deepseek-95-cache",
+  "commit_sha": "28be161",
+  "timestamp": "2026-12-21T20:02:56Z",
+  "composite_score": 95.53,
+  "kv_prefix_cache_hit_rate_pct": 96.41,
+  "axis_scores": [
+    {
+      "key": "ARCH",
+      "label": "Arch",
+      "weight": 0.2,
+      "score": 88.5,
+      "weighted_contribution": 17.7
+    },
+    {
+      "key": "GOALS",
+      "label": "Goals",
+      "weight": 0.15,
+      "score": 96.67,
+      "weighted_contribution": 14.5
+    },
+    {
+      "key": "SKY",
+      "label": "SKY",
+      "weight": 0.1,
+      "score": 97.85,
+      "weighted_contribution": 9.78
+    },
+    {
+      "key": "GATES",
+      "label": "Gates",
+      "weight": 0.15,
+      "score": 98.33,
+      "weighted_contribution": 14.75
+    },
+    {
+      "key": "RULES",
+      "label": "Rules",
+      "weight": 0.1,
+      "score": 100.0,
+      "weighted_contribution": 10.0
+    },
+    {
+      "key": "SEC",
+      "label": "Sec",
+      "weight": 0.15,
+      "score": 100.0,
+      "weighted_contribution": 15.0
+    },
+    {
+      "key": "WHY",
+      "label": "WHY",
+      "weight": 0.15,
+      "score": 92.0,
+      "weighted_contribution": 13.8
+    }
+  ],
+  "level_scores": [
+    {
+      "key": "L1_ARCHITECTURE",
+      "label": "L1 Architecture & Code Quality",
+      "weight": 0.2,
+      "score": 88.5,
+      "weighted_contribution": 17.7
+    },
+    {
+      "key": "L2_EXECUTION_LLM",
+      "label": "L2 Execution, Delivery & LLM Cache",
+      "weight": 0.25,
+      "score": 97.14,
+      "weighted_contribution": 24.28
+    },
+    {
+      "key": "L3_CICD_CACHE",
+      "label": "L3 CI/CD Stability, Speed & Policy",
+      "weight": 0.25,
+      "score": 99.0,
+      "weighted_contribution": 24.75
+    },
+    {
+      "key": "L4_SAFETY_LEARNING",
+      "label": "L4 Security, Self-Rebuild & Learning",
+      "weight": 0.3,
+      "score": 96.0,
+      "weighted_contribution": 28.8
+    }
+  ],
+  "vitals": [
+    {
+      "id": "V01",
+      "name": "BalancedArchitectureScore",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.06,
+      "raw": "0.65",
+      "score": 65.0,
+      "weighted_contribution": 3.9,
+      "source": "arcade-agent-python-baseline"
+    },
+    {
+      "id": "V02",
+      "name": "Acyclic Dependency Ratio",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.05,
+      "raw": "0 runtime cycles / 106 nodes",
+      "score": 100.0,
+      "weighted_contribution": 5.0,
+      "source": "rul_codegraph_mcp.ast_graph"
+    },
+    {
+      "id": "V03",
+      "name": "Smell Reduction Rate",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.05,
+      "raw": "0 parse errors",
+      "score": 100.0,
+      "weighted_contribution": 5.0,
+      "source": "rul_codegraph_mcp.ast_graph"
+    },
+    {
+      "id": "V04",
+      "name": "Codegraph MCP Coverage",
+      "level": "L1_ARCHITECTURE",
+      "axis": "ARCH",
+      "weight": 0.04,
+      "raw": "Turn-1 blast radius enforced",
+      "score": 95.0,
+      "weighted_contribution": 3.8,
+      "source": "agentspec_maintainer.optimizer_agent"
+    },
+    {
+      "id": "V05",
+      "name": "LLM Prompt Cache Hit Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "SKY",
+      "weight": 0.06,
+      "raw": "96.41% (40t, dedup=10)",
+      "score": 96.41,
+      "weighted_contribution": 5.78,
+      "source": "simulate_prefix_cache_hit_rate"
+    },
+    {
+      "id": "V06",
+      "name": "Task Completion Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.06,
+      "raw": "3/3 custom gates pass",
+      "score": 100.0,
+      "weighted_contribution": 6.0,
+      "source": "agentspec_maintainer.gates"
+    },
+    {
+      "id": "V07",
+      "name": "Turn Efficiency Score",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.05,
+      "raw": "1-line turn cursor + read dedup",
+      "score": 90.0,
+      "weighted_contribution": 4.5,
+      "source": "rul_codegraph_mcp.deepseek_llm"
+    },
+    {
+      "id": "V08",
+      "name": "Compile First-Pass Rate",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "GOALS",
+      "weight": 0.04,
+      "raw": "compileall exit 0",
+      "score": 100.0,
+      "weighted_contribution": 4.0,
+      "source": "python3 -m compileall"
+    },
+    {
+      "id": "V09",
+      "name": "Primary LLM Hit Rate (deepseek-flash)",
+      "level": "L2_EXECUTION_LLM",
+      "axis": "SKY",
+      "weight": 0.04,
+      "raw": "deepseek/deepseek-flash",
+      "score": 100.0,
+      "weighted_contribution": 4.0,
+      "source": "rul_codegraph_mcp.deepseek_llm"
+    },
+    {
+      "id": "V10",
+      "name": "CI Pass Rate",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.06,
+      "raw": "100% (unittest + selfcheck)",
+      "score": 100.0,
+      "weighted_contribution": 6.0,
+      "source": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "V11",
+      "name": "CI Cancel Stability",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.04,
+      "raw": "cancel-in-progress PR only",
+      "score": 100.0,
+      "weighted_contribution": 4.0,
+      "source": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "V12",
+      "name": "CI Cache Hit Rate",
+      "level": "L3_CICD_CACHE",
+      "axis": "RULES",
+      "weight": 0.05,
+      "raw": "100.00% (actions/cache pip)",
+      "score": 100.0,
+      "weighted_contribution": 5.0,
+      "source": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "V13",
+      "name": "CI Speed Index",
+      "level": "L3_CICD_CACHE",
+      "axis": "GATES",
+      "weight": 0.05,
+      "raw": "<30s Python CI",
+      "score": 95.0,
+      "weighted_contribution": 4.75,
+      "source": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "V14",
+      "name": "Diff Budget Compliance",
+      "level": "L3_CICD_CACHE",
+      "axis": "RULES",
+      "weight": 0.05,
+      "raw": "15f/400L default, 35f/2000L hard cap",
+      "score": 100.0,
+      "weighted_contribution": 5.0,
+      "source": "agentspec_maintainer.workspace_tools"
+    },
+    {
+      "id": "V15",
+      "name": "Sync Freshness (M-SYNC-LAG)",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.03,
+      "raw": "0 upstream write automation",
+      "score": 100.0,
+      "weighted_contribution": 3.0,
+      "source": "maintainer.yaml"
+    },
+    {
+      "id": "V16",
+      "name": "PR Merge Velocity",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "fork-only auto/* gating",
+      "score": 85.0,
+      "weighted_contribution": 3.4,
+      "source": "agentspec_maintainer.fork_pr_reviewer"
+    },
+    {
+      "id": "V17",
+      "name": "Redteam Doctrine Pass Rate",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "SEC",
+      "weight": 0.08,
+      "raw": "PASS (0 secrets, 0 unresolved)",
+      "score": 100.0,
+      "weighted_contribution": 8.0,
+      "source": ".github/workflows/redteam-doctrine.yml"
+    },
+    {
+      "id": "V18",
+      "name": "Defect Invariant Coverage",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "SEC",
+      "weight": 0.07,
+      "raw": "3/3 blocking invariants",
+      "score": 100.0,
+      "weighted_contribution": 7.0,
+      "source": "agentspec_maintainer.gates"
+    },
+    {
+      "id": "V19",
+      "name": "Self-Rebuild Dogfood Health",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "gen N->N+1 rollback verified",
+      "score": 95.0,
+      "weighted_contribution": 3.8,
+      "source": "rul_codegraph_mcp.self_rebuild"
+    },
+    {
+      "id": "V20",
+      "name": "Cross-Framework Learning Density",
+      "level": "L4_SAFETY_LEARNING",
+      "axis": "WHY",
+      "weight": 0.04,
+      "raw": "6 osm.* MCP tools + AgentSpec",
+      "score": 90.0,
+      "weighted_contribution": 3.6,
+      "source": "agentspec_maintainer.osm_mcp_server"
+    }
+  ],
+  "ratchet": {
+    "passed": true,
+    "baseline_composite": 90.01,
+    "candidate_composite": 95.53,
+    "delta": 5.52,
+    "violations": []
+  }
+}

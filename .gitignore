@@ -14,4 +14,6 @@ build/
 .env
 .env.*
 !.env.example
-triage-state/
+triage-state/*
+!triage-state/vitals-baseline.json
+!triage-state/vitals.json

@@ -1,25 +1,35 @@
 name: AgentSpec Maintainer Loop
 
 # Strictly manual dispatch ONLY — zero cron/schedule triggers.
+# Target fork: tuannx/agent-spec. Upstream (oracle/agent-spec) is 100% read-only
+# (upstream_automation: false).
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Execution mode (selfcheck | rebuild-and-rerun | codegraph-improve)"
+        description: "Maintenance workflow mode"
         required: true
         type: choice
         default: selfcheck
         options:
           - selfcheck
-          - rebuild-and-rerun
-          - codegraph-improve
+          - sync-fork
+          - arcade-improve
+          - bug-fix-scaffold
+          - self-rebuild-rerun
+          - speed-loop
+      issue_number:
+        description: "Optional upstream oracle/agent-spec issue number (read-only lookup for bug-fix-scaffold)"
+        required: false
+        type: string
+        default: ""
       meta_models:
         description: "Meta Model API Muse chain (default: muse-ember-1.1 on https://api.meta.ai/v1)"
         required: false
         type: string
         default: "muse-ember-1.1,muse-ember-1.0"
       dry_run:
-        description: "Dry run without mutating fork state"
+        description: "Dry run (report only; do not mutate fork remotes, branches, or state)"
         required: false
         type: boolean
         default: true
@@ -28,33 +38,304 @@ permissions:
   contents: read
 
 concurrency:
-  group: maintainer-loop-${{ github.ref }}
+  group: maintainer-loop-${{ inputs.mode }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   run-maintainer:
-    name: Run agent-spec-maintainer (manual)
+    name: "Run ${{ inputs.mode }} (agent-spec)"
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       PYTHONDONTWRITEBYTECODE: "1"
+      UPSTREAM_REPO: "oracle/agent-spec"
+      FORK_REPO: "tuannx/agent-spec"
+      UPSTREAM_AUTOMATION: "false"
+      MAINTAINER_MODE: ${{ inputs.mode }}
+      MAINTAINER_ISSUE_NUMBER: ${{ inputs.issue_number }}
+      MAINTAINER_DRY_RUN: ${{ inputs.dry_run }}
+      OSM_META_MODELS: ${{ inputs.meta_models || 'muse-ember-1.1,muse-ember-1.0' }}
       META_API_KEY: ${{ secrets.META_API_KEY }}
       MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      OSM_META_MODELS: ${{ inputs.meta_models || 'muse-ember-1.1,muse-ember-1.0' }}
-      MAINTAINER_MODE: ${{ inputs.mode }}
-      MAINTAINER_DRY_RUN: ${{ inputs.dry_run }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout agent-spec-maintainer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+
+      - name: Checkout target fork (tuannx/agent-spec) when mode needs source tree
+        if: >-
+          inputs.mode == 'sync-fork' ||
+          inputs.mode == 'arcade-improve' ||
+          inputs.mode == 'bug-fix-scaffold' ||
+          inputs.mode == 'self-rebuild-rerun'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tuannx/agent-spec
+          path: target-fork
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install arcade-agent 0.4.2 for arcade-improve
+        if: inputs.mode == 'arcade-improve'
+        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+
       - name: Execute maintainer mode
         run: |
           set -euo pipefail
-          echo "Running mode=${MAINTAINER_MODE} dry_run=${MAINTAINER_DRY_RUN} meta_models=${OSM_META_MODELS}"
-          python3 -m agentspec_maintainer --mode "${MAINTAINER_MODE}"
+          mkdir -p out
+          FORK_ARG=""
+          if [ -d "target-fork/pyagentspec" ]; then
+            FORK_ARG="$(pwd)/target-fork"
+            export AGENTSPEC_FORK_DIR="$FORK_ARG"
+          fi
+
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          mode = os.environ["MAINTAINER_MODE"]
+          dry_run = os.environ.get("MAINTAINER_DRY_RUN", "true").lower() == "true"
+          upstream = os.environ["UPSTREAM_REPO"]
+          fork = os.environ["FORK_REPO"]
+          issue_num = os.environ.get("MAINTAINER_ISSUE_NUMBER", "").strip()
+          fork_dir = os.environ.get("AGENTSPEC_FORK_DIR", "").strip()
+          gh_token = os.environ.get("GH_TOKEN", "").strip()
+          now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def gh_get_json(url: str) -> tuple[int, object | None, str]:
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "agent-spec-maintainer/0.1.0",
+              }
+              if gh_token:
+                  headers["Authorization"] = f"Bearer {gh_token}"
+              req = urllib.request.Request(url, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      return resp.status, json.loads(resp.read().decode("utf-8")), ""
+              except urllib.error.HTTPError as exc:
+                  return exc.code, None, f"HTTP {exc.code}"
+              except Exception as exc:
+                  return 0, None, type(exc).__name__
+
+          def measure_sync_lag() -> dict[str, object]:
+              up_owner, _ = upstream.split("/", 1)
+              fk_owner, fk_name = fork.split("/", 1)
+              status, data, err = gh_get_json(
+                  f"https://api.github.com/repos/{fk_owner}/{fk_name}/compare/{up_owner}:main...{fk_owner}:main"
+              )
+              if isinstance(data, dict) and "ahead_by" in data and "behind_by" in data:
+                  return {
+                      "status": "ok",
+                      "ahead_by": int(data["ahead_by"]),
+                      "behind_by": int(data["behind_by"]),
+                      "http_status": status,
+                  }
+              return {
+                  "status": "unavailable",
+                  "ahead_by": None,
+                  "behind_by": None,
+                  "http_status": status,
+                  "error": err,
+              }
+
+          report: dict[str, object] = {
+              "project": "agent-spec",
+              "maintainer_repo": "AIKitLLC/agent-spec-maintainer",
+              "upstream_repo": upstream,
+              "fork_repo": fork,
+              "upstream_automation": False,
+              "mode": mode,
+              "dry_run": dry_run,
+              "meta_models": os.environ.get("OSM_META_MODELS", "muse-ember-1.1,muse-ember-1.0"),
+              "fork_checked_out": bool(fork_dir),
+              "timestamp": now,
+              "passed": True,
+          }
+
+          lines = [
+              f"## agent-spec-maintainer — `{mode}`",
+              "",
+              f"- **Upstream (read-only):** `{upstream}` (`upstream_automation: false`)",
+              f"- **Fork:** `{fork}` (checked out: `{bool(fork_dir)}`)",
+              f"- **Dry run:** `{dry_run}`",
+              f"- **Meta models:** `{report['meta_models']}`",
+              "",
+          ]
+
+          if mode == "selfcheck":
+              cmd = ["python3", "-m", "agentspec_maintainer", "--mode", "selfcheck"]
+              if fork_dir:
+                  cmd.extend(["--fork-dir", fork_dir])
+              proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              Path("out/selfcheck.json").write_text(proc.stdout or "{}", encoding="utf-8")
+              report["passed"] = proc.returncode == 0
+              report["selfcheck_rc"] = proc.returncode
+              lines.append(f"- **Selfcheck exit code:** `{proc.returncode}`")
+
+          elif mode == "sync-fork":
+              lag = measure_sync_lag()
+              report["m_sync_lag"] = lag
+              Path("out/sync-lag.json").write_text(json.dumps(lag, indent=2) + "\n", encoding="utf-8")
+              if lag["status"] == "ok":
+                  lines.append(
+                      f"- **M-SYNC-LAG:** `ahead_by={lag['ahead_by']}`, `behind_by={lag['behind_by']}`"
+                  )
+              else:
+                  lines.append(
+                      f"- **M-SYNC-LAG:** unavailable (`{lag.get('error', 'unknown')}`; read-only report complete)"
+                  )
+              lines.append("- **Mutated upstream/fork:** `false` (dry-run / read-only check)")
+
+          elif mode == "arcade-improve":
+              cmd = ["python3", "-m", "agentspec_maintainer", "--mode", "selfcheck"]
+              if fork_dir:
+                  cmd.extend(["--fork-dir", fork_dir])
+              gate_proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              Path("out/agentspec-gates.json").write_text(gate_proc.stdout or "{}", encoding="utf-8")
+
+              target = fork_dir if fork_dir else "."
+              arc_proc = subprocess.run(
+                  [
+                      "python3",
+                      "-m",
+                      "arcade_agent",
+                      "analyze",
+                      target,
+                      "--language",
+                      "python",
+                      "--output",
+                      "out/arcade-analysis.json",
+                  ],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if not Path("out/arcade-analysis.json").is_file():
+                  Path("out/arcade-analysis.json").write_text(
+                      json.dumps(
+                          {
+                              "target": target,
+                              "returncode": arc_proc.returncode,
+                              "stdout_tail": (arc_proc.stdout or "")[-500:],
+                              "stderr_tail": (arc_proc.stderr or "")[-500:],
+                          },
+                          indent=2,
+                      )
+                      + "\n",
+                      encoding="utf-8",
+                  )
+              report["agentspec_gates_rc"] = gate_proc.returncode
+              report["arcade_analyze_rc"] = arc_proc.returncode
+              report["passed"] = gate_proc.returncode == 0
+              lines.append(f"- **AgentSpec gates (serde, py/ts parity, bandit) rc:** `{gate_proc.returncode}`")
+              lines.append(f"- **arcade-agent 0.4.2 analyze rc:** `{arc_proc.returncode}` (`target={target}`)")
+
+          elif mode == "bug-fix-scaffold":
+              issue_info: dict[str, object] = {"issue_number": issue_num or None, "status": "skipped"}
+              if issue_num.isdigit():
+                  st, data, err = gh_get_json(f"https://api.github.com/repos/{upstream}/issues/{issue_num}")
+                  if isinstance(data, dict):
+                      issue_info = {
+                          "issue_number": int(issue_num),
+                          "status": "ok",
+                          "title": data.get("title", ""),
+                          "state": data.get("state", ""),
+                          "url": data.get("html_url", ""),
+                      }
+                  else:
+                      issue_info = {"issue_number": int(issue_num), "status": "unavailable", "error": err, "http_status": st}
+              report["upstream_issue"] = issue_info
+              Path("out/bug-fix-scaffold.json").write_text(json.dumps(issue_info, indent=2) + "\n", encoding="utf-8")
+              lines.append(f"- **Read-only upstream issue lookup:** `{issue_info}`")
+
+          elif mode == "self-rebuild-rerun":
+              manifest_out = "out/runtime-manifest.json"
+              cmd = [
+                  "python3",
+                  "-m",
+                  "agentspec_maintainer",
+                  "--mode",
+                  "rebuild-and-rerun",
+                  "--manifest-out",
+                  manifest_out,
+              ]
+              if fork_dir:
+                  cmd.extend(["--fork-dir", fork_dir])
+              proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              Path("out/self-rebuild.json").write_text(proc.stdout or "{}", encoding="utf-8")
+              report["rebuild_rc"] = proc.returncode
+              report["passed"] = proc.returncode == 0
+              lines.append(f"- **Self-rebuild & re-run exit code:** `{proc.returncode}`")
+
+          elif mode == "speed-loop":
+              fk_owner, fk_name = fork.split("/", 1)
+              st, prs_data, err = gh_get_json(
+                  f"https://api.github.com/repos/{fk_owner}/{fk_name}/pulls?state=open&per_page=30"
+              )
+              auto_prs = []
+              if isinstance(prs_data, list):
+                  for pr in prs_data:
+                      if not isinstance(pr, dict):
+                          continue
+                      head_ref = str((pr.get("head") or {}).get("ref", ""))
+                      if head_ref.startswith(("auto/arcade-", "auto/fix-")):
+                          auto_prs.append(
+                              {
+                                  "number": pr.get("number"),
+                                  "head_ref": head_ref,
+                                  "head_sha": (pr.get("head") or {}).get("sha", ""),
+                                  "draft": bool(pr.get("draft", False)),
+                                  "url": pr.get("html_url", ""),
+                              }
+                          )
+              audit = {
+                  "fork_repo": fork,
+                  "http_status": st,
+                  "error": err or None,
+                  "auto_pr_count": len(auto_prs),
+                  "auto_prs": auto_prs,
+                  "merged_any": False,
+                  "dry_run": dry_run,
+              }
+              report["speed_loop"] = audit
+              Path("out/speed-loop-audit.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
+              lines.append(f"- **Fork open auto PRs audited:** `{len(auto_prs)}` (http={st}, dry_run={dry_run})")
+              lines.append("- **Upstream mutations:** `0` (`oracle/agent-spec` read-only)")
+
+          summary_md = "\n".join(lines) + "\n"
+          Path("out/summary.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          Path("out/report.md").write_text(summary_md, encoding="utf-8")
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(summary_md)
+          print(summary_md)
+          if not report["passed"]:
+              raise SystemExit(1)
+          PY
+
+      - name: Upload maintainer loop artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-spec-maintainer-${{ inputs.mode }}-${{ github.run_id }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 14

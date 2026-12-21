@@ -11,7 +11,7 @@ from pathlib import Path
 from rul_codegraph_mcp.yaml_lite import load_yaml_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_SHA_USES_RE = re.compile(r"uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})")
+_SHA_USES_RE = re.compile(r"uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})")
 
 
 class WorkflowsAndConfigTest(unittest.TestCase):
@@ -39,24 +39,62 @@ class WorkflowsAndConfigTest(unittest.TestCase):
         self.assertEqual(len(cfg["gates"]["extended_blocking"]), 2)
         self.assertEqual(len(cfg["gates"]["custom_gates"]), 3)
 
-    def test_workflows_are_sha_pinned_and_maintainer_loop_has_no_cron(self) -> None:
-        ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        loop_text = (REPO_ROOT / ".github" / "workflows" / "maintainer-loop.yml").read_text(
-            encoding="utf-8"
+    def test_all_four_workflows_are_sha_pinned_and_maintainer_loop_has_six_modes_no_cron(self) -> None:
+        wf_dir = REPO_ROOT / ".github" / "workflows"
+        expected_files = (
+            "ci.yml",
+            "arcade-agent-analysis.yml",
+            "redteam-doctrine.yml",
+            "maintainer-loop.yml",
         )
-        for text in (ci_text, loop_text):
+        for fname in expected_files:
+            text = (wf_dir / fname).read_text(encoding="utf-8")
             uses_lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith(("- uses:", "uses:"))]
-            self.assertGreater(len(uses_lines), 0)
+            self.assertGreater(len(uses_lines), 0, fname)
             for line in uses_lines:
-                self.assertRegex(line, _SHA_USES_RE, f"Action must be SHA-pinned: {line}")
+                self.assertRegex(line, _SHA_USES_RE, f"{fname} action must be SHA-pinned: {line}")
 
+        arcade_text = (wf_dir / "arcade-agent-analysis.yml").read_text(encoding="utf-8")
+        self.assertIn('languages: "python"', arcade_text)
+        self.assertIn('repo-name: "agent-spec-maintainer"', arcade_text)
+        self.assertIn("Arcade Architecture Analysis (Python)", arcade_text)
+        self.assertIn("2d26423c085b1e9e7cc678bdbc393c31a64b6240", arcade_text)
+
+        loop_text = (wf_dir / "maintainer-loop.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", loop_text)
         self.assertNotIn("schedule:", loop_text)
         self.assertNotIn("cron:", loop_text)
+        for mode in (
+            "selfcheck",
+            "sync-fork",
+            "arcade-improve",
+            "bug-fix-scaffold",
+            "self-rebuild-rerun",
+            "speed-loop",
+        ):
+            self.assertIn(f"- {mode}", loop_text)
         self.assertIn("META_API_KEY", loop_text)
         self.assertIn("MODEL_API_KEY", loop_text)
         self.assertIn("OPENROUTER_API_KEY", loop_text)
         self.assertIn("GEMINI_API_KEY", loop_text)
+        self.assertIn("out/", loop_text)
+        self.assertIn("GITHUB_STEP_SUMMARY", loop_text)
+        # Ensure zero unsafe ${{ inputs.* }} interpolation inside run: lines
+        in_run = False
+        run_indent = 0
+        for line in loop_text.splitlines():
+            stripped = line.lstrip(" ")
+            indent = len(line) - len(stripped)
+            if stripped.startswith("run:"):
+                in_run = True
+                run_indent = indent
+                self.assertNotIn("${{ inputs.", stripped)
+                continue
+            if in_run:
+                if stripped and indent <= run_indent:
+                    in_run = False
+                else:
+                    self.assertNotIn("${{ inputs.", stripped)
 
 
 if __name__ == "__main__":

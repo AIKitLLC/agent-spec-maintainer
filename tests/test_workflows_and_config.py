@@ -26,12 +26,12 @@ class WorkflowsAndConfigTest(unittest.TestCase):
         self.assertIs(cfg["upstream_automation"], False)
 
         llm = cfg["llm_provider"]
-        self.assertEqual(llm["provider"], "meta-model-api")
-        self.assertEqual(llm["base_url"], "https://api.meta.ai/v1")
-        self.assertEqual(llm["default_model"], "muse-ember-1.1")
-        self.assertEqual(llm["model_chain"], ["muse-ember-1.1", "muse-ember-1.0"])
-        self.assertIn("META_API_KEY", llm["api_key_envs"])
-        self.assertIn("MODEL_API_KEY", llm["api_key_envs"])
+        self.assertEqual(llm["provider"], "deepseek")
+        self.assertEqual(llm["base_url"], "https://api.deepseek.com/v1")
+        self.assertEqual(llm["default_model"], "deepseek-flash")
+        self.assertEqual(llm["model_chain"], ["deepseek-flash"])
+        self.assertEqual(llm["api_key_envs"], ["DEEPSEEK_API_KEY"])
+        self.assertEqual(llm["models_env"], "OSM_DEEPSEEK_MODELS")
         self.assertEqual(llm["max_output_tokens"], 262144)
         self.assertIs(llm["omit_json_object_response_format"], True)
 
@@ -73,10 +73,15 @@ class WorkflowsAndConfigTest(unittest.TestCase):
             "speed-loop",
         ):
             self.assertIn(f"- {mode}", loop_text)
-        self.assertIn("META_API_KEY", loop_text)
-        self.assertIn("MODEL_API_KEY", loop_text)
+        self.assertIn("DEEPSEEK_API_KEY", loop_text)
         self.assertIn("OPENROUTER_API_KEY", loop_text)
         self.assertIn("GEMINI_API_KEY", loop_text)
+        self.assertIn("OSM_GITHUB_APP_ID", loop_text)
+        self.assertIn("OSM_GITHUB_APP_INSTALLATION_ID", loop_text)
+        self.assertIn("OSM_GITHUB_APP_PRIVATE_KEY", loop_text)
+        self.assertNotIn("META_" + "API_KEY", loop_text)
+        self.assertNotIn("MODEL_" + "API_KEY", loop_text)
+        self.assertNotIn("muse-" + "ember", loop_text)
         self.assertIn("out/", loop_text)
         self.assertIn("GITHUB_STEP_SUMMARY", loop_text)
         # Ensure zero unsafe ${{ inputs.* }} interpolation inside run: lines

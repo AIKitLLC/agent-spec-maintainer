@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from rul_codegraph_mcp.meta_llm import resolve_meta_llm_config
+from rul_codegraph_mcp.deepseek_llm import resolve_deepseek_llm_config
 from rul_codegraph_mcp.self_rebuild import install_fork_into_venv, run_rebuild_and_rerun
 from rul_codegraph_mcp.yaml_lite import load_yaml_file
 
@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             "generation": generation,
             "adapter_backend": adapter.backend,
             "adapter_version": adapter.version,
-            "llm_provider": resolve_meta_llm_config().to_summary(),
+            "llm_provider": resolve_deepseek_llm_config().to_summary(),
             "mcp_live": mcp_bin is not None,
             "codegraph_passed": codegraph_ok,
             "codegraph_receipt": receipt,

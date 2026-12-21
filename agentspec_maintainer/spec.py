@@ -51,9 +51,9 @@ def build_maintainer_agent_spec(generation: int = 0) -> dict[str, Any]:
         "llm_config": {
             "component_type": "VllmConfig",
             "id": "oss-maintainer-llm-config",
-            "name": "meta-muse-ember-1.1",
-            "model_id": "muse-ember-1.1",
-            "url": "https://api.meta.ai/v1",
+            "name": "deepseek-flash",
+            "model_id": "deepseek-flash",
+            "url": "https://api.deepseek.com/v1",
         },
         "tools": [
             {
@@ -126,8 +126,8 @@ def validate_agent_spec_document(doc: dict[str, Any]) -> list[str]:
     if "{{task_prompt}}" not in prompt:
         errors.append("system_prompt must bind '{{task_prompt}}'")
     llm_cfg = doc.get("llm_config")
-    if not isinstance(llm_cfg, dict) or llm_cfg.get("model_id") != "muse-ember-1.1":
-        errors.append("llm_config.model_id must default to 'muse-ember-1.1'")
+    if not isinstance(llm_cfg, dict) or llm_cfg.get("model_id") != "deepseek-flash":
+        errors.append("llm_config.model_id must default to 'deepseek-flash'")
     tools = doc.get("tools")
     if not isinstance(tools, list):
         errors.append("Field 'tools' must be a list")

@@ -25,8 +25,8 @@ class CodegraphAndRebuildTest(unittest.TestCase):
     def test_scrub_environment_strips_secret_keys(self) -> None:
         sample = {
             "PATH": "/usr/bin",
-            "META_API_KEY": "redacted-placeholder",
-            "MODEL_API_KEY": "redacted-placeholder",
+            "DEEPSEEK_API_KEY": "redacted-placeholder",
+            "OPENROUTER_API_KEY": "redacted-placeholder",
             "GITHUB_TOKEN": "redacted-placeholder",
             "DATABASE_URL": "postgres://example.invalid/db",
             "SAFE_FLAG": "1",

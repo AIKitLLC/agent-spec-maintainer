@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agent-spec-maintainer"
 version = "0.1.0"
-description = "Autonomous self-dogfooding maintainer for oracle/agent-spec (fork: tuannx/agent-spec) using declarative AgentSpec, rul-codegraph MCP, Meta Muse 1.1, and 12 Vital Gates."
+description = "Autonomous self-dogfooding maintainer for oracle/agent-spec (fork: tuannx/agent-spec) using declarative AgentSpec, rul-codegraph MCP, DeepSeek Flash, and 12 Vital Gates."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12"

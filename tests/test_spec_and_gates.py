@@ -28,13 +28,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecAndGatesTest(unittest.TestCase):
-    def test_agent_spec_roundtrip_and_meta_llm_config(self) -> None:
+    def test_agent_spec_roundtrip_and_deepseek_llm_config(self) -> None:
         doc = build_maintainer_agent_spec(generation=2)
         self.assertEqual(doc["component_type"], "Agent")
         self.assertIn("{{task_prompt}}", doc["system_prompt"])
-        self.assertEqual(doc["llm_config"]["name"], "meta-muse-ember-1.1")
-        self.assertEqual(doc["llm_config"]["model_id"], "muse-ember-1.1")
-        self.assertEqual(doc["llm_config"]["url"], "https://api.meta.ai/v1")
+        self.assertEqual(doc["llm_config"]["name"], "deepseek-flash")
+        self.assertEqual(doc["llm_config"]["model_id"], "deepseek-flash")
+        self.assertEqual(doc["llm_config"]["url"], "https://api.deepseek.com/v1")
         self.assertEqual(validate_agent_spec_document(doc), [])
 
         ok, detail, adapter = roundtrip_agent_spec(doc)

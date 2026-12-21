@@ -18,7 +18,7 @@ Hard invariants for agents working in this repository.
 
 ## 3. Unified Default LLM & Secrets Hygiene
 
-- Primary provider: **Meta Model API (`meta-model-api`)**, `https://api.meta.ai/v1`, model chain `["muse-ember-1.1", "muse-ember-1.0"]`, env keys `META_API_KEY` (alias `MODEL_API_KEY`), `OSM_META_MODELS`, `max_tokens: 262144`, strictly omitting `response_format`.
+- Primary provider: **DeepSeek Flash (`deepseek`)**, `https://api.deepseek.com/v1` (override: `OSM_DEEPSEEK_BASE_URL` / `DEEPSEEK_BASE_URL`), model chain `["deepseek-flash"]`, env key `DEEPSEEK_API_KEY`, model overrides `OSM_DEEPSEEK_MODELS` / `OSM_DEEPSEEK_MODEL` / `DEEPSEEK_MODEL`, `max_tokens: 262144`, strictly omitting `response_format`.
 - Fallback providers: OpenRouter `:free` (`OPENROUTER_API_KEY`) and Gemini (`GOOGLE_API_KEY` / `GEMINI_API_KEY`).
 - Scrub all secret-like env vars before spawning `rulite-mcp` subprocesses. Never commit real secrets or literal token prefixes in code or tests.
 

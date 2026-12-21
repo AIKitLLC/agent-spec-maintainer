@@ -23,11 +23,11 @@ on:
         required: false
         type: string
         default: ""
-      meta_models:
-        description: "Meta Model API Muse chain (default: muse-ember-1.1 on https://api.meta.ai/v1)"
+      deepseek_models:
+        description: "DeepSeek Flash model chain (default: deepseek-flash on https://api.deepseek.com/v1)"
         required: false
         type: string
-        default: "muse-ember-1.1,muse-ember-1.0"
+        default: "deepseek-flash"
       dry_run:
         description: "Dry run (report only; do not mutate fork remotes, branches, or state)"
         required: false
@@ -54,11 +54,14 @@ jobs:
       MAINTAINER_MODE: ${{ inputs.mode }}
       MAINTAINER_ISSUE_NUMBER: ${{ inputs.issue_number }}
       MAINTAINER_DRY_RUN: ${{ inputs.dry_run }}
-      OSM_META_MODELS: ${{ inputs.meta_models || 'muse-ember-1.1,muse-ember-1.0' }}
-      META_API_KEY: ${{ secrets.META_API_KEY }}
-      MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+      OSM_DEEPSEEK_MODELS: ${{ inputs.deepseek_models || 'deepseek-flash' }}
+      DEEPSEEK_MODEL: ${{ inputs.deepseek_models || 'deepseek-flash' }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OSM_GITHUB_APP_ID: ${{ secrets.OSM_GITHUB_APP_ID }}
+      OSM_GITHUB_APP_INSTALLATION_ID: ${{ secrets.OSM_GITHUB_APP_INSTALLATION_ID }}
+      OSM_GITHUB_APP_PRIVATE_KEY: ${{ secrets.OSM_GITHUB_APP_PRIVATE_KEY }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout agent-spec-maintainer
@@ -163,7 +166,7 @@ jobs:
               "upstream_automation": False,
               "mode": mode,
               "dry_run": dry_run,
-              "meta_models": os.environ.get("OSM_META_MODELS", "muse-ember-1.1,muse-ember-1.0"),
+              "deepseek_models": os.environ.get("OSM_DEEPSEEK_MODELS", "deepseek-flash"),
               "fork_checked_out": bool(fork_dir),
               "timestamp": now,
               "passed": True,
@@ -175,7 +178,7 @@ jobs:
               f"- **Upstream (read-only):** `{upstream}` (`upstream_automation: false`)",
               f"- **Fork:** `{fork}` (checked out: `{bool(fork_dir)}`)",
               f"- **Dry run:** `{dry_run}`",
-              f"- **Meta models:** `{report['meta_models']}`",
+              f"- **DeepSeek models:** `{report['deepseek_models']}`",
               "",
           ]
 

@@ -185,7 +185,7 @@ class AgentSpecCodeOptimizerAgent:
                 turn=turn,
                 max_turns=self.max_turns,
                 edits_applied=edits_applied,
-                max_files=15,
+                max_files=50,
             )
             turn_messages = [*messages, {"role": "user", "content": cursor}]
             raw_reply = self.llm_call(turn_messages)

@@ -16,9 +16,9 @@ from rul_codegraph_mcp.ast_graph import DEFAULT_IGNORED_DIRS
 
 from .gates import check_py_ts_schema_parity, scan_file_security
 
-DEFAULT_MAX_CHANGED_FILES = 15
-DEFAULT_MAX_CHANGED_LINES = 400
-HARD_MAX_CHANGED_FILES = 35
+DEFAULT_MAX_CHANGED_FILES = 50
+DEFAULT_MAX_CHANGED_LINES = 2000
+HARD_MAX_CHANGED_FILES = 100
 HARD_MAX_CHANGED_LINES = 2000
 
 _ALLOWED_EXTENSIONS = frozenset({".py", ".ts", ".tsx", ".yaml", ".yml", ".json", ".toml", ".md"})

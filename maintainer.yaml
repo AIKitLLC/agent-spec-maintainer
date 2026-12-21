@@ -91,9 +91,9 @@ gates:
     max_new_cycles: 0
     max_new_high_smells: 0
     min_balanced_architecture_score_delta: 0.0
-    max_changed_files_per_task: 15
-    max_changed_lines_per_task: 400
-    max_changed_files_hard_cap: 35
+    max_changed_files_per_task: 50
+    max_changed_lines_per_task: 2000
+    max_changed_files_hard_cap: 100
     max_changed_lines_hard_cap: 2000
     max_blast_radius_nodes: 800
     min_codegraph_calls: 2

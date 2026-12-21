@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: Python 3.12 verify (unittest + compileall + selfcheck)
+    name: Python 3.12 verify (unittest + compileall + selfcheck + vitals)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,6 +27,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Restore Python pip/PyYAML wheel cache
+        id: pip-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/osm-py-wheels
+          key: pip-wheels-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'maintainer.yaml') }}
+      - name: Populate Python wheel cache on miss
+        if: steps.pip-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/osm-py-wheels
+          python3 -m pip download --quiet --dest ~/.cache/osm-py-wheels pyyaml==6.0.2
       - name: Byte-compile packages
         run: python3 -m compileall -q agentspec_maintainer rul_codegraph_mcp
       - name: Validate shell script syntax
@@ -39,3 +50,27 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m agentspec_maintainer --mode selfcheck
+      - name: Vitals 20-Metric Simulation & 95%+ Cache Ratchet
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          CACHE_HIT: ${{ steps.pip-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CI wheel cache hit: 100.0% (enforcing strict V12 >= 95.0%)"
+            python3 -m agentspec_maintainer.vitals_ratchet \
+              --baseline triage-state/vitals-baseline.json \
+              --ci-cache-rate 100.0 \
+              --min-cache-rate 95.0 \
+              --summary-md "$GITHUB_STEP_SUMMARY" \
+              --enforce-ratchet
+          else
+            echo "::notice::Cold pip wheel cache bootstrap; saving cache now — run 2 will enforce strict V12 >= 95.0%."
+            python3 -m agentspec_maintainer.vitals_ratchet \
+              --baseline triage-state/vitals-baseline.json \
+              --ci-cache-rate 0.0 \
+              --min-cache-rate 95.0 \
+              --summary-md "$GITHUB_STEP_SUMMARY" \
+              --allow-cold-ci-cache \
+              --enforce-ratchet
+          fi

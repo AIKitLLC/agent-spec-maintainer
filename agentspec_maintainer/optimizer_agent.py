@@ -10,9 +10,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from rul_codegraph_mcp.deepseek_llm import ReadFileCacheDeduplicator, format_turn_cursor
+
 from .workspace_tools import CodingWorkspaceTools
 
 CODEGRAPH_TOOLS = frozenset({"graph_blast_radius", "graph_lookup", "semantic_search"})
+_MUTATING_TOOLS = frozenset({"edit_file", "create_file", "delete_file", "move_file"})
 _MAX_TURNS_DEFAULT = 24
 _DEFAULT_COOLDOWN_HOURS = 12.0
 
@@ -152,13 +155,15 @@ class AgentSpecCodeOptimizerAgent:
         self.max_turns = max(1, int(max_turns))
 
     def run(self, task: OptimizationTask) -> OptimizerRunResult:
-        """Execute batched tool loop until `finish` action or `max_turns` reached."""
+        """Execute batched tool loop with immutable static prefix, 1-line cursor, and read dedup."""
         system_msg = (
-            "You are agent-spec-maintainer. Respond ONLY with JSON: "
+            "You are agent-spec-maintainer. Respond ONLY with ONE raw JSON object: "
             '{"action":"tools","calls":[{"name":"...","args":{...}}]} '
             'or {"action":"finish","succeeded":true,"summary":"..."}. '
-            "Turn 1 MUST call graph_blast_radius before any write tool."
+            "Turn 1 MUST call graph_blast_radius before any write tool. "
+            "Never repeat unchanged read_file contents referenced by [cache-ref: ...]."
         )
+        # Immutable static prefix — never mutated across turns so KV-prefix cache stays hot.
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_msg},
             {
@@ -169,12 +174,21 @@ class AgentSpecCodeOptimizerAgent:
                 ),
             },
         ]
+        read_dedup = ReadFileCacheDeduplicator()
         transcript: list[dict[str, Any]] = []
         turn1_codegraph = False
         total_calls = 0
+        edits_applied = 0
 
         for turn in range(1, self.max_turns + 1):
-            raw_reply = self.llm_call(messages)
+            cursor = format_turn_cursor(
+                turn=turn,
+                max_turns=self.max_turns,
+                edits_applied=edits_applied,
+                max_files=15,
+            )
+            turn_messages = [*messages, {"role": "user", "content": cursor}]
+            raw_reply = self.llm_call(turn_messages)
             parsed = _extract_json_object(raw_reply)
             if parsed is None:
                 transcript.append({"turn": turn, "error": "invalid_json"})
@@ -215,7 +229,7 @@ class AgentSpecCodeOptimizerAgent:
                 total_calls += 1
                 if turn == 1 and name == "graph_blast_radius":
                     turn1_codegraph = True
-                if name in ("edit_file", "create_file", "delete_file", "move_file") and not turn1_codegraph:
+                if name in _MUTATING_TOOLS and not turn1_codegraph:
                     results_out.append(
                         {
                             "name": name,
@@ -234,7 +248,15 @@ class AgentSpecCodeOptimizerAgent:
                         results_out.append({"name": name, "ok": True, "output": cg_res})
                 else:
                     res = self.workspace.dispatch(name, args)
-                    results_out.append({"name": name, "ok": res.ok, "output": res.message})
+                    output = res.message
+                    target_path = str(args.get("path", "")).strip()
+                    if res.ok and name == "read_file" and target_path:
+                        output = read_dedup.process_read(target_path, output, turn=turn)
+                    elif res.ok and name in _MUTATING_TOOLS:
+                        edits_applied += 1
+                        if target_path:
+                            read_dedup.invalidate(target_path)
+                    results_out.append({"name": name, "ok": res.ok, "output": output})
 
             transcript.append({"turn": turn, "results": results_out})
             messages.append({"role": "assistant", "content": raw_reply})

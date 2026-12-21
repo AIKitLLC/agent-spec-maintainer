@@ -64,7 +64,18 @@ class DeepSeekLlmTest(unittest.TestCase):
                     self.wfile.write(b'{"error":"busy"}')
                     return
                 if self.path.endswith("/chat/completions"):
-                    payload = json.dumps({"choices": [{"message": {"content": '{"ok":true}'}}]}).encode("utf-8")
+                    payload = json.dumps(
+                        {
+                            "choices": [{"message": {"content": '{"ok":true}'}}],
+                            "usage": {
+                                "prompt_tokens": 1000,
+                                "completion_tokens": 25,
+                                "prompt_cache_hit_tokens": 960,
+                                "prompt_cache_miss_tokens": 40,
+                                "prompt_tokens_details": {"cached_tokens": 960},
+                            },
+                        }
+                    ).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
@@ -92,10 +103,15 @@ class DeepSeekLlmTest(unittest.TestCase):
             self.assertEqual(result.provider, "deepseek")
             self.assertEqual(result.model, "deepseek-chat")
             self.assertEqual(result.attempts, 2)
+            self.assertEqual(result.usage.prompt_cache_hit_tokens, 960)
+            self.assertEqual(result.usage.prompt_cache_miss_tokens, 40)
+            self.assertEqual(result.usage.cached_tokens, 960)
+            self.assertEqual(result.usage.hit_rate_pct, 96.0)
             self.assertEqual(len(seen_bodies), 2)
             self.assertEqual(seen_auths, [f"Bearer {fixture_value}", f"Bearer {fixture_value}"])
             for body in seen_bodies:
                 self.assertEqual(body["max_tokens"], 262_144)
+                self.assertEqual(body["user_id"], "osm-agent-spec")
                 self.assertNotIn("response_format", body)
 
             # FallbackLlmClient falls over to OpenRouter :free when DeepSeek fails

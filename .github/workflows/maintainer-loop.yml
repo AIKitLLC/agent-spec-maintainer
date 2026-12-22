@@ -285,7 +285,7 @@ jobs:
                       "100.0",
                       "--min-cache-rate",
                       "95.0",
-                      "--out-json",
+                      "--write",
                       "out/vitals.json",
                       "--enforce-ratchet",
                   ],

@@ -105,6 +105,73 @@ class OptimizerAndReviewerTest(unittest.TestCase):
         )
         self.assertFalse(review_fork_pr(missing_gate).eligible_to_merge)
 
+    def test_stagnation_early_stop_and_target_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = CodingWorkspaceTools(tmp, allowed_prefix="pkg")
+            call_count = {"n": 0}
+
+            def fake_llm(_msgs: list[dict[str, str]]) -> str:
+                call_count["n"] += 1
+                # First task hits 3 consecutive invalid JSON turns -> stagnates early
+                if call_count["n"] <= 3:
+                    return "not-json"
+                # Second task succeeds cleanly
+                return json.dumps({"action": "finish", "succeeded": True, "summary": "rotated ok"})
+
+            agent = AgentSpecCodeOptimizerAgent(
+                workspace=ws,
+                llm_call=fake_llm,
+                max_turns=10,
+                max_stagnant_attempts=3,
+            )
+            now = dt.datetime.now(dt.timezone.utc)
+            metrics = [
+                {"module": "pkg/cooled", "base_sha": "sha1", "outcome": "FAILED", "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                {"module": "pkg/cooled", "base_sha": "sha1", "outcome": "FAILED", "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            ]
+            tasks = [
+                OptimizationTask("t-cooled", "pkg/cooled", "skip me", "q"),
+                OptimizationTask("t-stuck", "pkg/stuck", "will stagnate", "q"),
+                OptimizationTask("t-win", "pkg/win", "succeeds after rotation", "q"),
+            ]
+            report = agent.run_with_rotation(
+                tasks,
+                mode="dogfood-self",
+                metrics_history=metrics,
+                current_base_sha="sha1",
+            )
+            self.assertEqual(report.skipped_cooled_down, ["t-cooled"])
+            self.assertEqual(report.winning_task_id, "t-win")
+            self.assertEqual(report.deliverable_kind, "pr_ready")
+            self.assertTrue(report.attempted_tasks[0].stagnated)
+            self.assertEqual(report.attempted_tasks[0].turns_used, 3)
+            self.assertTrue(report.attempted_tasks[1].succeeded)
+
+    def test_dogfood_self_cli_produces_structured_deliverable(self) -> None:
+        from agentspec_maintainer.__main__ import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "self.json"
+            out_md = Path(tmp) / "self.md"
+            rc = cli_main(
+                [
+                    "--mode",
+                    "dogfood-self",
+                    "--dry-run",
+                    "--output-json",
+                    str(out_json),
+                    "--output-md",
+                    str(out_md),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            data = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(data["mode"], "dogfood-self")
+            self.assertEqual(data["target_repo"], "AIKitLLC/agent-spec-maintainer")
+            self.assertTrue(data["all_passed"])
+            self.assertGreaterEqual(data["vitals_v05_cache_pct"], 95.0)
+            self.assertIn("dogfood-self", out_md.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

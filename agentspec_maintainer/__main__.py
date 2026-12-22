@@ -5,21 +5,87 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
-from rul_codegraph_mcp.deepseek_llm import resolve_deepseek_llm_config
+from rul_codegraph_mcp.client import run_codegraph_session
+from rul_codegraph_mcp.deepseek_llm import DeepSeekFlashLlmClient, resolve_deepseek_llm_config
 from rul_codegraph_mcp.self_rebuild import install_fork_into_venv, run_rebuild_and_rerun
 from rul_codegraph_mcp.yaml_lite import load_yaml_file
 
 from .gates import evaluate_all_gates, run_custom_gate
+from .optimizer_agent import (
+    AgentSpecCodeOptimizerAgent,
+    OptimizationTask,
+    default_self_tasks,
+)
 from .spec import load_pyagentspec_adapter
+from .vitals_ratchet import evaluate_current_scorecard, evaluate_ratchet
+from .workspace_tools import CodingWorkspaceTools
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Documented pre-existing runtime SCC cycles in oracle/agent-spec (89e49ed8) pyagentspec/src.
 REAL_FORK_BASELINE_CYCLES = 4
+
+
+def _build_offline_diagnosis_llm(mode: str):
+    """Deterministic read-only 2-turn planner used when no live LLM API key is configured."""
+    state = {"turn": 0}
+
+    def _call(_messages: list[dict[str, str]]) -> str:
+        state["turn"] += 1
+        if state["turn"] == 1:
+            return json.dumps(
+                {
+                    "action": "tools",
+                    "calls": [
+                        {"name": "graph_blast_radius", "args": {"query_text": mode}},
+                        {"name": "git_diff_summary", "args": {}},
+                    ],
+                }
+            )
+        return json.dumps(
+            {
+                "action": "finish",
+                "succeeded": False,
+                "summary": f"Offline read-only diagnosis completed for mode={mode} (DEEPSEEK_API_KEY not configured).",
+            }
+        )
+
+    return _call
+
+
+def _resolve_tasks(mode: str, issue_number: str) -> list[OptimizationTask]:
+    if mode == "dogfood-self":
+        return default_self_tasks()
+    if mode == "bug-fix":
+        label = f"issue-{issue_number}" if issue_number else "open-issue"
+        return [
+            OptimizationTask(
+                task_id=f"bug-fix-{label}",
+                module="pyagentspec/src/pyagentspec",
+                summary=f"Investigate and fix upstream oracle/agent-spec#{issue_number or 'triage'} on fork tuannx/agent-spec.",
+                seed_query=f"AgentSpec issue {issue_number or 'serialization parity'}",
+            )
+        ]
+    return [
+        OptimizationTask(
+            task_id="arcade-serialization-parity",
+            module="pyagentspec/src/pyagentspec/serialization",
+            summary="Reduce Level-2 cycle/smell pressure while preserving lossless AgentSpec serde and py/ts parity.",
+            seed_query="AgentSpecSerializer AgentSpecDeserializer roundtrip",
+        ),
+        OptimizationTask(
+            task_id="arcade-security-bandit",
+            module="pyagentspec/src/pyagentspec/tools",
+            summary="Ensure AST Bandit security hygiene and clean MCP stdio teardown across tool wrappers.",
+            seed_query="MCPToolBox ClientTool ServerTool",
+        ),
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,7 +97,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="agentspec_maintainer")
     parser.add_argument(
         "--mode",
-        choices=("selfcheck", "rebuild-and-rerun", "codegraph-improve"),
+        choices=(
+            "selfcheck",
+            "rebuild-and-rerun",
+            "codegraph-improve",
+            "arcade-improve",
+            "bug-fix",
+            "dogfood-self",
+        ),
         default="selfcheck",
     )
     parser.add_argument("--fork-dir", default=os.environ.get("AGENTSPEC_FORK_DIR", ""))
@@ -39,12 +112,19 @@ def main(argv: list[str] | None = None) -> int:
         "--mcp-bin",
         default=os.environ.get("OSM_RULITE_MCP_BIN", os.path.expanduser("~/.local/bin/rulite-mcp")),
     )
+    parser.add_argument("--issue-number", default="")
     parser.add_argument("--receipt-out", default="")
     parser.add_argument(
         "--manifest-out",
         default=str(REPO_ROOT / "triage-state" / "runtime-manifest.json"),
     )
+    parser.add_argument("--output-json", default="")
+    parser.add_argument("--output-md", default="")
     parser.add_argument("--only-gate", default="")
+    parser.add_argument("--max-turns", type=int, default=12)
+    parser.add_argument("--max-stagnant", type=int, default=3)
+    parser.add_argument("--dry-run", action="store_true", default=False)
+    parser.add_argument("--open-pr", action="store_true", default=False)
     parser.add_argument("--write-state", action="store_true")
     args = parser.parse_args(argv)
 
@@ -111,6 +191,122 @@ def main(argv: list[str] | None = None) -> int:
             "all_passed": all(g["passed"] for g in gates) and codegraph_ok,
         }
         return gates, summary
+
+    if args.mode in ("arcade-improve", "bug-fix", "dogfood-self"):
+        target_root = REPO_ROOT if args.mode == "dogfood-self" else (fork_dir or REPO_ROOT)
+        target_repo = (
+            "AIKitLLC/agent-spec-maintainer"
+            if args.mode == "dogfood-self"
+            else "tuannx/agent-spec"
+        )
+        ws = CodingWorkspaceTools(target_root)
+        llm_cfg = resolve_deepseek_llm_config()
+        if llm_cfg.api_key_configured and not args.dry_run:
+            llm_client = DeepSeekFlashLlmClient()
+            llm_call = lambda msgs: llm_client.chat_completion(msgs).content  # noqa: E731
+            llm_mode = "live-deepseek-flash"
+        else:
+            llm_call = _build_offline_diagnosis_llm(args.mode)
+            llm_mode = "offline-diagnosis"
+
+        def _cg_handler(name: str, cg_args: dict[str, Any]) -> dict[str, Any]:
+            if mcp_bin:
+                try:
+                    return run_codegraph_session(
+                        project="agent-spec",
+                        source_root=source_root,
+                        binary_path=mcp_bin,
+                        seed_queries=[str(cg_args.get("query_text", args.mode))],
+                        lookup_symbols=["AgentSpec"],
+                        hops=cfg_hops,
+                        max_blast_radius_nodes=cfg_max_nodes,
+                        baseline_runtime_cycles=baseline_cycles,
+                    )
+                except Exception as exc:
+                    return {"tool": name, "ok": False, "error": str(exc)}
+            return {"tool": name, "mode": "offline-fallback", "query": cg_args.get("query_text", "")}
+
+        agent = AgentSpecCodeOptimizerAgent(
+            workspace=ws,
+            llm_call=llm_call,
+            codegraph_call=_cg_handler,
+            max_turns=args.max_turns,
+            max_stagnant_attempts=args.max_stagnant,
+        )
+        tasks = _resolve_tasks(args.mode, args.issue_number.strip())
+        batch = agent.run_with_rotation(tasks, mode=args.mode)
+        _, gate_summary = _run_checks(0)
+
+        baseline_path = REPO_ROOT / "triage-state" / "vitals-baseline.json"
+        vitals_before = (
+            json.loads(baseline_path.read_text(encoding="utf-8"))
+            if baseline_path.is_file()
+            else None
+        )
+        vitals_after, _ = evaluate_current_scorecard(
+            run_label=f"wave8-{args.mode}",
+            ci_cache_rate=100.0,
+        )
+        ratchet_ok = (
+            bool(evaluate_ratchet(vitals_before, vitals_after, min_cache_rate=95.0)["passed"])
+            if vitals_before
+            else True
+        )
+
+        pr_result: dict[str, Any] | None = None
+        if args.open_pr and batch.winning_task_id and gate_summary["all_passed"] and ratchet_ok:
+            date_tag = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
+            prefix = "auto/fix-" if args.mode == "bug-fix" else "auto/arcade-"
+            branch = f"{prefix}{batch.winning_task_id}-{date_tag}"
+            pr_res = ws.create_branch_commit_pr(
+                target_repo=target_repo,
+                branch=branch,
+                commit_message=f"chore({args.mode}): {batch.winning_task_id}",
+                pr_title=f"[{args.mode}] {batch.winning_task_id}",
+                dry_run=args.dry_run,
+                vitals_before=vitals_before,
+                vitals_after=vitals_after,
+            )
+            pr_result = {"ok": pr_res.ok, "message": pr_res.message, "branch": branch, "target_repo": target_repo}
+
+        payload = {
+            "project": "agent-spec",
+            "mode": args.mode,
+            "target_repo": target_repo,
+            "llm_mode": llm_mode,
+            "dry_run": args.dry_run,
+            "batch": batch.to_dict(),
+            "gates": gate_summary,
+            "vitals_composite": vitals_after.get("composite_score"),
+            "vitals_v05_cache_pct": vitals_after.get("kv_prefix_cache_hit_rate_pct"),
+            "ratchet_passed": ratchet_ok,
+            "pr_action": pr_result,
+            "all_passed": bool(gate_summary["all_passed"]) and ratchet_ok,
+        }
+        rendered_json = json.dumps(payload, indent=2) + "\n"
+        if args.output_json:
+            out_j = Path(args.output_json)
+            out_j.parent.mkdir(parents=True, exist_ok=True)
+            out_j.write_text(rendered_json, encoding="utf-8")
+        if args.output_md:
+            out_m = Path(args.output_md)
+            out_m.parent.mkdir(parents=True, exist_ok=True)
+            md_lines = [
+                f"## agent-spec-maintainer — `{args.mode}`",
+                "",
+                f"- **Target repo:** `{target_repo}` (`llm_mode={llm_mode}`, `dry_run={args.dry_run}`)",
+                f"- **Deliverable:** `{batch.deliverable_kind}` (`winning_task_id={batch.winning_task_id or 'none'}`)",
+                f"- **Attempted tasks:** `{len(batch.attempted_tasks)}` (skipped cooled-down: `{len(batch.skipped_cooled_down)}`)",
+                f"- **Gates passed:** `{gate_summary['all_passed']}` | **Vitals ratchet:** `{ratchet_ok}` (`composite={vitals_after.get('composite_score')}`, `V05={vitals_after.get('kv_prefix_cache_hit_rate_pct')}%`)",
+                "",
+            ]
+            for r in batch.attempted_tasks:
+                md_lines.append(
+                    f"- `{r.task_id}`: succeeded=`{r.succeeded}`, stagnated=`{r.stagnated}`, turns=`{r.turns_used}` — {r.reason}"
+                )
+            out_m.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+        print(rendered_json)
+        return 0 if payload["all_passed"] else 1
 
     if args.mode == "rebuild-and-rerun":
         last_summary: dict = {}

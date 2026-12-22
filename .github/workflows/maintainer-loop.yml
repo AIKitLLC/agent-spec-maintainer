@@ -15,11 +15,13 @@ on:
           - selfcheck
           - sync-fork
           - arcade-improve
+          - bug-fix
           - bug-fix-scaffold
+          - dogfood-self
           - self-rebuild-rerun
           - speed-loop
       issue_number:
-        description: "Optional upstream oracle/agent-spec issue number (read-only lookup for bug-fix-scaffold)"
+        description: "Optional upstream oracle/agent-spec issue number (read-only lookup for bug-fix/bug-fix-scaffold)"
         required: false
         type: string
         default: ""
@@ -46,6 +48,9 @@ jobs:
     name: "Run ${{ inputs.mode }} (agent-spec)"
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+      pull-requests: write
     env:
       PYTHONDONTWRITEBYTECODE: "1"
       UPSTREAM_REPO: "oracle/agent-spec"
@@ -79,6 +84,7 @@ jobs:
         if: >-
           inputs.mode == 'sync-fork' ||
           inputs.mode == 'arcade-improve' ||
+          inputs.mode == 'bug-fix' ||
           inputs.mode == 'bug-fix-scaffold' ||
           inputs.mode == 'self-rebuild-rerun'
         continue-on-error: true
@@ -89,9 +95,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Install arcade-agent 0.4.2 for arcade-improve
-        if: inputs.mode == 'arcade-improve'
-        run: pip install --quiet "arcade-agent[languages]==0.4.2"
+      - name: Install arcade-agent 0.4.2, pytest, and ruff for optimizer modes
+        if: inputs.mode == 'arcade-improve' || inputs.mode == 'bug-fix' || inputs.mode == 'dogfood-self'
+        run: pip install --quiet "arcade-agent[languages]==0.4.2" pytest ruff
 
       - name: Execute maintainer mode
         run: |
@@ -206,14 +212,38 @@ jobs:
                   )
               lines.append("- **Mutated upstream/fork:** `false` (dry-run / read-only check)")
 
-          elif mode == "arcade-improve":
-              cmd = ["python3", "-m", "agentspec_maintainer", "--mode", "selfcheck"]
-              if fork_dir:
-                  cmd.extend(["--fork-dir", fork_dir])
-              gate_proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-              Path("out/agentspec-gates.json").write_text(gate_proc.stdout or "{}", encoding="utf-8")
+          elif mode in ("arcade-improve", "bug-fix", "dogfood-self"):
+              opt_cmd = [
+                  "python3",
+                  "-m",
+                  "agentspec_maintainer",
+                  "--mode",
+                  mode,
+                  "--output-json",
+                  f"out/{mode}.json",
+                  "--output-md",
+                  f"out/{mode}.md",
+              ]
+              if fork_dir and mode != "dogfood-self":
+                  opt_cmd.extend(["--fork-dir", fork_dir])
+              if issue_num and mode == "bug-fix":
+                  opt_cmd.extend(["--issue-number", issue_num])
+              if dry_run:
+                  opt_cmd.append("--dry-run")
+              else:
+                  opt_cmd.append("--open-pr")
 
-              target = fork_dir if fork_dir else "."
+              opt_proc = subprocess.run(opt_cmd, capture_output=True, text=True, check=False)
+              py_env = dict(os.environ, PYTHONPATH=".")
+              pytest_proc = subprocess.run(["pytest", "-q"], env=py_env, capture_output=True, text=True, check=False)
+              ruff_proc = subprocess.run(
+                  ["ruff", "check", "--select", "F,I,W,E4,E7,E9", "agentspec_maintainer", "rul_codegraph_mcp"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+
+              target = "." if mode == "dogfood-self" else (fork_dir if fork_dir else ".")
               arc_proc = subprocess.run(
                   [
                       "python3",
@@ -244,11 +274,44 @@ jobs:
                       + "\n",
                       encoding="utf-8",
                   )
-              report["agentspec_gates_rc"] = gate_proc.returncode
+              vitals_proc = subprocess.run(
+                  [
+                      "python3",
+                      "-m",
+                      "agentspec_maintainer.vitals_ratchet",
+                      "--baseline",
+                      "triage-state/vitals-baseline.json",
+                      "--ci-cache-rate",
+                      "100.0",
+                      "--min-cache-rate",
+                      "95.0",
+                      "--out-json",
+                      "out/vitals.json",
+                      "--enforce-ratchet",
+                  ],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              report["optimizer_rc"] = opt_proc.returncode
+              report["pytest_rc"] = pytest_proc.returncode
+              report["ruff_rc"] = ruff_proc.returncode
               report["arcade_analyze_rc"] = arc_proc.returncode
-              report["passed"] = gate_proc.returncode == 0
-              lines.append(f"- **AgentSpec gates (serde, py/ts parity, bandit) rc:** `{gate_proc.returncode}`")
+              report["vitals_ratchet_rc"] = vitals_proc.returncode
+              report["passed"] = (
+                  opt_proc.returncode == 0
+                  and pytest_proc.returncode == 0
+                  and ruff_proc.returncode == 0
+                  and vitals_proc.returncode == 0
+              )
+              lines.append(f"- **OptimizerAgent (`{mode}`) rc:** `{opt_proc.returncode}`")
+              lines.append(f"- **pytest rc:** `{pytest_proc.returncode}` | **ruff rc:** `{ruff_proc.returncode}`")
               lines.append(f"- **arcade-agent 0.4.2 analyze rc:** `{arc_proc.returncode}` (`target={target}`)")
+              lines.append(f"- **Vitals 20-Metric ratchet rc:** `{vitals_proc.returncode}`")
+              md_path = Path(f"out/{mode}.md")
+              if md_path.is_file():
+                  lines.append("")
+                  lines.append(md_path.read_text(encoding="utf-8").strip())
 
           elif mode == "bug-fix-scaffold":
               issue_info: dict[str, object] = {"issue_number": issue_num or None, "status": "skipped"}

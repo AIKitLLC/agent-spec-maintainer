@@ -15,9 +15,10 @@ from rul_codegraph_mcp.deepseek_llm import ReadFileCacheDeduplicator, format_tur
 from .workspace_tools import CodingWorkspaceTools
 
 CODEGRAPH_TOOLS = frozenset({"graph_blast_radius", "graph_lookup", "semantic_search"})
-_MUTATING_TOOLS = frozenset({"edit_file", "create_file", "delete_file", "move_file"})
+_MUTATING_TOOLS = frozenset({"edit_file", "create_file", "write_file", "delete_file", "move_file"})
 _MAX_TURNS_DEFAULT = 24
 _DEFAULT_COOLDOWN_HOURS = 12.0
+_DEFAULT_MAX_STAGNANT_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -40,8 +41,65 @@ class OptimizerRunResult:
     codegraph_called_turn1: bool
     tool_calls: int
     reason: str
+    stagnated: bool = False
     lesson: dict[str, Any] | None = None
     transcript: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class BatchOptimizationReport:
+    """Structured deliverable produced across rotated optimization targets."""
+
+    mode: str
+    attempted_tasks: list[OptimizerRunResult]
+    skipped_cooled_down: list[str]
+    winning_task_id: str | None
+    deliverable_kind: str  # "pr_ready" | "diagnosis"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "deliverable_kind": self.deliverable_kind,
+            "winning_task_id": self.winning_task_id,
+            "skipped_cooled_down": list(self.skipped_cooled_down),
+            "attempted_tasks": [
+                {
+                    "task_id": r.task_id,
+                    "succeeded": r.succeeded,
+                    "stagnated": r.stagnated,
+                    "turns_used": r.turns_used,
+                    "codegraph_called_turn1": r.codegraph_called_turn1,
+                    "tool_calls": r.tool_calls,
+                    "reason": r.reason,
+                    "lesson": r.lesson,
+                }
+                for r in self.attempted_tasks
+            ],
+        }
+
+
+def default_self_tasks() -> list[OptimizationTask]:
+    """Default target rotation list for `--mode dogfood-self` on `agent-spec-maintainer`."""
+    return [
+        OptimizationTask(
+            task_id="self-spec-serde-audit",
+            module="agentspec_maintainer/spec.py",
+            summary="Verify lossless AgentSpec serialize/deserialize roundtrip symmetry and edge-case handling.",
+            seed_query="AgentSpec serialize deserialize roundtrip",
+        ),
+        OptimizationTask(
+            task_id="self-gates-parity-audit",
+            module="agentspec_maintainer/gates.py",
+            summary="Verify pyagentspec <-> tsagentspec parity checks and AST Bandit coverage with zero regressions.",
+            seed_query="check_py_ts_schema_parity scan_file_security",
+        ),
+        OptimizationTask(
+            task_id="self-workspace-budget-audit",
+            module="agentspec_maintainer/workspace_tools.py",
+            summary="Verify workspace sandbox containment, build/test runner, and fork/self PR allowlist.",
+            seed_query="CodingWorkspaceTools create_branch_commit_pr",
+        ),
+    ]
 
 
 def is_task_cooled_down(
@@ -139,7 +197,7 @@ def _extract_json_object(raw: str) -> dict[str, Any] | None:
 
 
 class AgentSpecCodeOptimizerAgent:
-    """Bounded batched-JSON tool loop enforcing Turn-1 `rul-codegraph` blast radius."""
+    """Bounded batched-JSON tool loop enforcing Turn-1 `rul-codegraph` blast radius and stagnation early-stop."""
 
     def __init__(
         self,
@@ -148,14 +206,16 @@ class AgentSpecCodeOptimizerAgent:
         llm_call: Callable[[list[dict[str, str]]], str],
         codegraph_call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
         max_turns: int = _MAX_TURNS_DEFAULT,
+        max_stagnant_attempts: int = _DEFAULT_MAX_STAGNANT_ATTEMPTS,
     ) -> None:
         self.workspace = workspace
         self.llm_call = llm_call
         self.codegraph_call = codegraph_call
         self.max_turns = max(1, int(max_turns))
+        self.max_stagnant_attempts = max(1, int(max_stagnant_attempts))
 
-    def run(self, task: OptimizationTask) -> OptimizerRunResult:
-        """Execute batched tool loop with immutable static prefix, 1-line cursor, and read dedup."""
+    def run(self, task: OptimizationTask, *, mode: str = "arcade-improve") -> OptimizerRunResult:
+        """Execute batched tool loop with immutable static prefix, 1-line cursor, read dedup, and stagnation guard."""
         system_msg = (
             "You are agent-spec-maintainer. Respond ONLY with ONE raw JSON object: "
             '{"action":"tools","calls":[{"name":"...","args":{...}}]} '
@@ -163,13 +223,13 @@ class AgentSpecCodeOptimizerAgent:
             "Turn 1 MUST call graph_blast_radius before any write tool. "
             "Never repeat unchanged read_file contents referenced by [cache-ref: ...]."
         )
-        # Immutable static prefix — never mutated across turns so KV-prefix cache stays hot.
+        # Immutable static prefix — never mutated across turns so KV-prefix cache stays hot (>=95%).
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_msg},
             {
                 "role": "user",
                 "content": (
-                    f"Task ID: {task.task_id}\nModule: {task.module}\n"
+                    f"Mode: {mode}\nTask ID: {task.task_id}\nModule: {task.module}\n"
                     f"Summary: {task.summary}\nSeed query: {task.seed_query}"
                 ),
             },
@@ -179,6 +239,8 @@ class AgentSpecCodeOptimizerAgent:
         turn1_codegraph = False
         total_calls = 0
         edits_applied = 0
+        stagnant_streak = 0
+        prev_sig = ""
 
         for turn in range(1, self.max_turns + 1):
             cursor = format_turn_cursor(
@@ -191,7 +253,21 @@ class AgentSpecCodeOptimizerAgent:
             raw_reply = self.llm_call(turn_messages)
             parsed = _extract_json_object(raw_reply)
             if parsed is None:
-                transcript.append({"turn": turn, "error": "invalid_json"})
+                stagnant_streak += 1
+                transcript.append({"turn": turn, "error": "invalid_json", "stagnant_streak": stagnant_streak})
+                if stagnant_streak >= self.max_stagnant_attempts:
+                    reason = f"Stagnation early-stop after {stagnant_streak} consecutive invalid JSON responses"
+                    return OptimizerRunResult(
+                        task_id=task.task_id,
+                        succeeded=False,
+                        turns_used=turn,
+                        codegraph_called_turn1=turn1_codegraph,
+                        tool_calls=total_calls,
+                        reason=reason,
+                        stagnated=True,
+                        lesson=distill_lesson(task=task, succeeded=False, reason=reason),
+                        transcript=transcript,
+                    )
                 messages.append({"role": "assistant", "content": raw_reply})
                 messages.append(
                     {"role": "user", "content": "ERROR: Respond with a single valid JSON object."}
@@ -210,17 +286,34 @@ class AgentSpecCodeOptimizerAgent:
                     codegraph_called_turn1=turn1_codegraph,
                     tool_calls=total_calls,
                     reason=summary,
+                    stagnated=False,
                     lesson=lesson,
                     transcript=transcript,
                 )
 
             calls = parsed.get("calls")
             if not isinstance(calls, list) or not calls:
+                stagnant_streak += 1
+                transcript.append({"turn": turn, "error": "empty_calls", "stagnant_streak": stagnant_streak})
+                if stagnant_streak >= self.max_stagnant_attempts:
+                    reason = f"Stagnation early-stop after {stagnant_streak} empty/non-progressing turns"
+                    return OptimizerRunResult(
+                        task_id=task.task_id,
+                        succeeded=False,
+                        turns_used=turn,
+                        codegraph_called_turn1=turn1_codegraph,
+                        tool_calls=total_calls,
+                        reason=reason,
+                        stagnated=True,
+                        lesson=distill_lesson(task=task, succeeded=False, reason=reason),
+                        transcript=transcript,
+                    )
                 messages.append({"role": "assistant", "content": raw_reply})
                 messages.append({"role": "user", "content": "ERROR: 'calls' must be a non-empty list."})
                 continue
 
             results_out: list[dict[str, Any]] = []
+            made_progress = False
             for call in calls:
                 if not isinstance(call, dict):
                     continue
@@ -246,19 +339,45 @@ class AgentSpecCodeOptimizerAgent:
                     else:
                         cg_res = self.codegraph_call(name, args)
                         results_out.append({"name": name, "ok": True, "output": cg_res})
+                        made_progress = True
                 else:
                     res = self.workspace.dispatch(name, args)
                     output = res.message
                     target_path = str(args.get("path", "")).strip()
                     if res.ok and name == "read_file" and target_path:
                         output = read_dedup.process_read(target_path, output, turn=turn)
+                        if not output.startswith("[cache-ref:"):
+                            made_progress = True
                     elif res.ok and name in _MUTATING_TOOLS:
                         edits_applied += 1
+                        made_progress = True
                         if target_path:
                             read_dedup.invalidate(target_path)
+                    elif res.ok:
+                        made_progress = True
                     results_out.append({"name": name, "ok": res.ok, "output": output})
 
-            transcript.append({"turn": turn, "results": results_out})
+            turn_sig = json.dumps(results_out, sort_keys=True, default=str)
+            if not made_progress or turn_sig == prev_sig:
+                stagnant_streak += 1
+            else:
+                stagnant_streak = 0
+            prev_sig = turn_sig
+
+            transcript.append({"turn": turn, "results": results_out, "stagnant_streak": stagnant_streak})
+            if stagnant_streak >= self.max_stagnant_attempts:
+                reason = f"Stagnation early-stop after {stagnant_streak} non-improving turns on {task.module}"
+                return OptimizerRunResult(
+                    task_id=task.task_id,
+                    succeeded=False,
+                    turns_used=turn,
+                    codegraph_called_turn1=turn1_codegraph,
+                    tool_calls=total_calls,
+                    reason=reason,
+                    stagnated=True,
+                    lesson=distill_lesson(task=task, succeeded=False, reason=reason),
+                    transcript=transcript,
+                )
             messages.append({"role": "assistant", "content": raw_reply})
             messages.append({"role": "user", "content": json.dumps({"tool_results": results_out})})
 
@@ -270,6 +389,49 @@ class AgentSpecCodeOptimizerAgent:
             codegraph_called_turn1=turn1_codegraph,
             tool_calls=total_calls,
             reason=reason,
+            stagnated=False,
             lesson=distill_lesson(task=task, succeeded=False, reason=reason),
             transcript=transcript,
+        )
+
+    def run_with_rotation(
+        self,
+        tasks: list[OptimizationTask],
+        *,
+        mode: str = "arcade-improve",
+        metrics_history: list[dict[str, Any]] | None = None,
+        current_base_sha: str = "",
+        cooldown_hours: float = _DEFAULT_COOLDOWN_HOURS,
+    ) -> BatchOptimizationReport:
+        """Rotate across candidate tasks, skipping cooled-down modules and rotating on stagnation."""
+        attempted: list[OptimizerRunResult] = []
+        skipped: list[str] = []
+        history = metrics_history or []
+
+        for task in tasks:
+            if history and is_task_cooled_down(
+                history,
+                module=task.module,
+                current_base_sha=current_base_sha,
+                cooldown_hours=cooldown_hours,
+            ):
+                skipped.append(task.task_id)
+                continue
+            result = self.run(task, mode=mode)
+            attempted.append(result)
+            if result.succeeded:
+                return BatchOptimizationReport(
+                    mode=mode,
+                    attempted_tasks=attempted,
+                    skipped_cooled_down=skipped,
+                    winning_task_id=task.task_id,
+                    deliverable_kind="pr_ready",
+                )
+
+        return BatchOptimizationReport(
+            mode=mode,
+            attempted_tasks=attempted,
+            skipped_cooled_down=skipped,
+            winning_task_id=None,
+            deliverable_kind="diagnosis",
         )

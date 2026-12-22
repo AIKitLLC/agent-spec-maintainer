@@ -5,14 +5,20 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from rul_codegraph_mcp.ast_graph import DEFAULT_IGNORED_DIRS
+from rul_codegraph_mcp.client import scrub_environment
 
 from .gates import check_py_ts_schema_parity, scan_file_security
 
@@ -20,6 +26,17 @@ DEFAULT_MAX_CHANGED_FILES = 50
 DEFAULT_MAX_CHANGED_LINES = 2000
 HARD_MAX_CHANGED_FILES = 100
 HARD_MAX_CHANGED_LINES = 2000
+
+FORBIDDEN_UPSTREAM_REPO = "oracle/agent-spec"
+ALLOWED_PR_REPOS: frozenset[str] = frozenset(
+    {
+        "tuannx/agent-spec",
+        "AIKitLLC/agent-spec-maintainer",
+    }
+)
+ALLOWED_BUILD_TEST_KINDS: frozenset[str] = frozenset(
+    {"unittest", "pytest", "ruff", "compileall"}
+)
 
 _ALLOWED_EXTENSIONS = frozenset({".py", ".ts", ".tsx", ".yaml", ".yml", ".json", ".toml", ".md"})
 
@@ -329,6 +346,307 @@ class CodingWorkspaceTools:
         )
         return ToolResult(within_cap, summary)
 
+    def write_file(self, rel_path: str, content: str) -> ToolResult:
+        """Create or overwrite a sandboxed file after syntax and AST Bandit security checks."""
+        target = self._resolve_path(rel_path, for_write=True)
+        if target is None:
+            return ToolResult(False, f"Path rejected by sandbox: {rel_path!r}")
+        sec_err = self._validate_python_content(target, content)
+        if sec_err:
+            return ToolResult(False, sec_err)
+        existed = target.exists()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        verb = "Updated" if existed else "Created"
+        return ToolResult(True, f"{verb} {rel_path}")
+
+    def run_build_and_test(
+        self,
+        command_kind: str = "unittest",
+        target: str = "",
+        timeout_sec: float = 120.0,
+    ) -> ToolResult:
+        """Execute a bounded, allowlisted check with scrubbed secret env and zero shell=True."""
+        kind = command_kind.strip().lower()
+        if kind not in ALLOWED_BUILD_TEST_KINDS:
+            return ToolResult(
+                False,
+                f"Disallowed command_kind {command_kind!r}; expected one of {sorted(ALLOWED_BUILD_TEST_KINDS)}",
+            )
+        safe_timeout = min(max(1.0, float(timeout_sec)), 300.0)
+        safe_target = ""
+        if target.strip():
+            resolved = self._resolve_path(target.strip())
+            if resolved is None:
+                return ToolResult(False, f"Target escapes sandbox: {target!r}")
+            safe_target = resolved.relative_to(self.root).as_posix()
+
+        if kind == "unittest":
+            cmd = ["python3", "-m", "unittest", "discover", "-s", safe_target or "tests", "-v"]
+        elif kind == "pytest":
+            pytest_bin = shutil.which("pytest")
+            cmd = [pytest_bin, "-q"] if pytest_bin else ["python3", "-m", "pytest", "-q"]
+            if safe_target:
+                cmd.append(safe_target)
+        elif kind == "ruff":
+            ruff_bin = shutil.which("ruff")
+            cmd = [ruff_bin, "check", safe_target or "."] if ruff_bin else ["python3", "-m", "ruff", "check", safe_target or "."]
+        else:
+            cmd = ["python3", "-m", "compileall", "-q", safe_target or "."]
+
+        env = scrub_environment(dict(os.environ))
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONPATH"] = str(self.root)
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=safe_timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return ToolResult(False, f"{kind} timed out after {safe_timeout:.0f}s")
+        except FileNotFoundError as exc:
+            return ToolResult(False, f"{kind} executable unavailable: {exc}")
+
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        tail = combined[-1800:] if len(combined) > 1800 else combined
+        if proc.returncode == 0:
+            return ToolResult(True, f"{kind} OK (rc=0)\n{tail}".strip())
+        return ToolResult(False, f"{kind} FAILED (rc={proc.returncode})\n{tail}".strip())
+
+    def fetch_open_issues(
+        self,
+        repo: str = FORBIDDEN_UPSTREAM_REPO,
+        *,
+        limit: int = 15,
+        http_get: Callable[[str], tuple[int, Any, str]] | None = None,
+    ) -> ToolResult:
+        """Read-only GitHub REST lookup returning open issues (never mutates upstream)."""
+        slug = repo.strip()
+        if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", slug):
+            return ToolResult(False, f"Invalid GitHub repo slug: {repo!r}")
+        per_page = min(max(1, int(limit)), 50)
+        url = f"https://api.github.com/repos/{slug}/issues?state=open&per_page={per_page}"
+
+        if http_get is not None:
+            status, payload, err = http_get(url)
+        else:
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "agent-spec-maintainer/0.1.0",
+            }
+            tok = os.environ.get("GH_TOKEN", "").strip()
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+            req = urllib.request.Request(url, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=20.0) as resp:
+                    status = int(resp.status)
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    err = ""
+            except urllib.error.HTTPError as exc:
+                status, payload, err = exc.code, None, f"HTTP {exc.code}"
+            except Exception as exc:
+                status, payload, err = 0, None, type(exc).__name__
+
+        if not isinstance(payload, list):
+            return ToolResult(False, f"fetch_open_issues failed for {slug}: status={status} err={err}")
+
+        issues = [
+            {
+                "number": item.get("number"),
+                "title": item.get("title", ""),
+                "state": item.get("state", ""),
+                "labels": [str(lb.get("name", "")) for lb in (item.get("labels") or []) if isinstance(lb, dict)],
+                "url": item.get("html_url", ""),
+            }
+            for item in payload
+            if isinstance(item, dict) and "pull_request" not in item
+        ]
+        return ToolResult(True, json.dumps({"repo": slug, "count": len(issues), "issues": issues}))
+
+    def build_pr_body_7axis_20vitals(
+        self,
+        *,
+        summary: str,
+        target_repo: str,
+        task_id: str = "",
+        vitals_before: dict[str, Any] | None = None,
+        vitals_after: dict[str, Any] | None = None,
+        custom_gates_note: str = "pytest + ruff + AST Bandit + serde/parity checks",
+    ) -> str:
+        """Render a deterministic Ready-PR body with all 7 Mandatory Axes and 20-Vital delta block."""
+        stats = self.git_diff_stats()
+        before_comp = float((vitals_before or {}).get("composite_score", 0.0))
+        after_comp = float((vitals_after or {}).get("composite_score", 0.0))
+        delta_comp = after_comp - before_comp
+        before_v05 = float((vitals_before or {}).get("kv_prefix_cache_hit_rate_pct", 0.0))
+        after_v05 = float((vitals_after or {}).get("kv_prefix_cache_hit_rate_pct", 0.0))
+        vitals_line = (
+            f"Composite `{before_comp:.2f}` -> `{after_comp:.2f}` (`{delta_comp:+.2f}`), "
+            f"`V05` KV-cache `{before_v05:.2f}%` -> `{after_v05:.2f}%`"
+            if vitals_before and vitals_after
+            else "See attached `out/vitals.json` and `triage-state/vitals-baseline.json`."
+        )
+        return "\n".join(
+            [
+                "<!-- AI-assisted PR prepared by agent-spec-maintainer; deterministic gates only, no LLM judge. -->",
+                "",
+                "## 1. Seven Mandatory Axes",
+                "",
+                "| Axis | Summary & Verifiable Evidence |",
+                "| --- | --- |",
+                f"| **WHY** | {summary} (`task={task_id or 'wave8'}`, target `{target_repo}`) |",
+                "| **SKY** | DeepSeek Flash (`deepseek-flash`) with immutable KV-prefix cache (`>=95%`) |",
+                f"| **Goals** | Verified diff: `{len(stats.changed_files)}` file(s), `+{stats.added_lines}/-{stats.deleted_lines}` line(s) |",
+                f"| **Rules** | Fork/self allowlist only (`{FORBIDDEN_UPSTREAM_REPO}` read-only); diff cap `{self.max_changed_files}f/{self.max_changed_lines}L` |",
+                f"| **Gates** | {custom_gates_note} |",
+                "| **Arch** | Zero new runtime import cycles (excluding `TYPE_CHECKING`); schema parity preserved |",
+                "| **Sec** | AST Bandit clean; zero secrets; `upstream_automation: false` |",
+                "",
+                "## 2. 20-Vital Scorecard (Before -> After -> Delta)",
+                "",
+                f"- **Summary:** {vitals_line}",
+                "- **Required Checks:** `12` Vital + `2` Extended + `3` Custom AgentSpec Gates + `V05 >= 95%` + `V12 >= 95%`",
+                "",
+                "## 3. Governance",
+                "",
+                f"- [x] Target repository `{target_repo}` is in the fork/self allowlist (never `{FORBIDDEN_UPSTREAM_REPO}`).",
+                "- [x] Ready PR (never Draft); zero automated upstream writes.",
+                "- [x] Zero secrets or fabricated metrics.",
+                "",
+            ]
+        )
+
+    def create_branch_commit_pr(
+        self,
+        *,
+        target_repo: str,
+        branch: str,
+        commit_message: str,
+        pr_title: str,
+        pr_body: str = "",
+        base_branch: str = "main",
+        dry_run: bool = True,
+        vitals_before: dict[str, Any] | None = None,
+        vitals_after: dict[str, Any] | None = None,
+        cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    ) -> ToolResult:
+        """Create a branch, commit, push, and open a Ready PR strictly on fork/self allowlist."""
+        repo_slug = target_repo.strip()
+        if repo_slug.lower() == FORBIDDEN_UPSTREAM_REPO.lower():
+            return ToolResult(
+                False,
+                f"BLOCKED: upstream repository {FORBIDDEN_UPSTREAM_REPO} is permanently read-only.",
+            )
+        if repo_slug not in ALLOWED_PR_REPOS:
+            return ToolResult(
+                False,
+                f"BLOCKED: {repo_slug!r} is not in ALLOWED_PR_REPOS {sorted(ALLOWED_PR_REPOS)}.",
+            )
+        clean_branch = branch.strip()
+        if not clean_branch or clean_branch in ("main", "master", "triage-state"):
+            return ToolResult(False, f"Invalid PR branch name: {branch!r}")
+        if not commit_message.strip() or not pr_title.strip():
+            return ToolResult(False, "commit_message and pr_title must be non-empty")
+
+        stats = self.git_diff_stats()
+        if not stats.changed_files:
+            return ToolResult(False, "No changed files to commit or open PR for.")
+        if (
+            len(stats.changed_files) > self.max_changed_files
+            or stats.total_changed_lines > self.max_changed_lines
+        ):
+            return ToolResult(
+                False,
+                f"Diff exceeds cap: {len(stats.changed_files)}/{self.max_changed_files} files, "
+                f"{stats.total_changed_lines}/{self.max_changed_lines} lines.",
+            )
+
+        body = pr_body.strip() or self.build_pr_body_7axis_20vitals(
+            summary=pr_title,
+            target_repo=repo_slug,
+            vitals_before=vitals_before,
+            vitals_after=vitals_after,
+        )
+
+        if dry_run:
+            return ToolResult(
+                True,
+                json.dumps(
+                    {
+                        "dry_run": True,
+                        "target_repo": repo_slug,
+                        "base_branch": base_branch,
+                        "branch": clean_branch,
+                        "pr_title": pr_title,
+                        "changed_files": stats.changed_files,
+                        "added_lines": stats.added_lines,
+                        "deleted_lines": stats.deleted_lines,
+                        "pr_body": body,
+                    }
+                ),
+            )
+
+        env = scrub_environment(dict(os.environ))
+        # Retain GH_TOKEN strictly for `gh pr create`.
+        gh_env = dict(env)
+        if os.environ.get("GH_TOKEN"):
+            gh_env["GH_TOKEN"] = os.environ["GH_TOKEN"]
+
+        def _exec(cmd: list[str], use_gh_env: bool = False) -> subprocess.CompletedProcess[str]:
+            if cmd_runner is not None:
+                return cmd_runner(cmd)
+            return subprocess.run(
+                cmd,
+                cwd=self.root,
+                env=gh_env if use_gh_env else env,
+                capture_output=True,
+                text=True,
+                timeout=60.0,
+                check=False,
+            )
+
+        for cmd in (
+            ["git", "checkout", "-B", clean_branch],
+            ["git", "add", "--", *stats.changed_files],
+            ["git", "commit", "-m", commit_message],
+            ["git", "push", "-u", "origin", clean_branch],
+        ):
+            res = _exec(cmd, use_gh_env=cmd[0] == "git" and cmd[1] == "push")
+            if res.returncode != 0:
+                return ToolResult(False, f"Command failed ({' '.join(cmd[:3])}): {(res.stderr or res.stdout).strip()}")
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+            tf.write(body)
+            body_path = Path(tf.name)
+        try:
+            pr_cmd = [
+                "gh",
+                "pr",
+                "create",
+                "--repo",
+                repo_slug,
+                "--base",
+                base_branch,
+                "--head",
+                clean_branch,
+                "--title",
+                pr_title,
+                "--body-file",
+                str(body_path),
+            ]
+            pr_res = _exec(pr_cmd, use_gh_env=True)
+            if pr_res.returncode != 0:
+                return ToolResult(False, f"gh pr create failed: {(pr_res.stderr or pr_res.stdout).strip()}")
+            return ToolResult(True, (pr_res.stdout or "PR created").strip())
+        finally:
+            body_path.unlink(missing_ok=True)
+
     def check_schema_parity(self) -> dict[str, Any]:
         """Run `pyagentspec <-> tsagentspec` schema parity check against `workspace_root`."""
         return check_py_ts_schema_parity(fork_dir=self.root)
@@ -357,6 +675,8 @@ class CodingWorkspaceTools:
             )
         if name == "create_file":
             return self.create_file(str(args.get("path", "")), str(args.get("content", "")))
+        if name == "write_file":
+            return self.write_file(str(args.get("path", "")), str(args.get("content", "")))
         if name == "delete_file":
             return self.delete_file(str(args.get("path", "")))
         if name == "move_file":
@@ -365,4 +685,25 @@ class CodingWorkspaceTools:
             return self.revert_file(str(args.get("path", "")))
         if name == "git_diff_summary":
             return self.git_diff_summary()
+        if name == "run_build_and_test":
+            return self.run_build_and_test(
+                str(args.get("command_kind", "unittest")),
+                str(args.get("target", "")),
+                float(args.get("timeout_sec", 120.0)),
+            )
+        if name == "fetch_open_issues":
+            return self.fetch_open_issues(
+                str(args.get("repo", FORBIDDEN_UPSTREAM_REPO)),
+                limit=int(args.get("limit", 15)),
+            )
+        if name == "create_branch_commit_pr":
+            return self.create_branch_commit_pr(
+                target_repo=str(args.get("target_repo", "")),
+                branch=str(args.get("branch", "")),
+                commit_message=str(args.get("commit_message", "")),
+                pr_title=str(args.get("pr_title", "")),
+                pr_body=str(args.get("pr_body", "")),
+                base_branch=str(args.get("base_branch", "main")),
+                dry_run=bool(args.get("dry_run", True)),
+            )
         return ToolResult(False, f"Unknown workspace tool: {name!r}")

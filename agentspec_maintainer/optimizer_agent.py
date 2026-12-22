@@ -20,6 +20,69 @@ _MAX_TURNS_DEFAULT = 24
 _DEFAULT_COOLDOWN_HOURS = 12.0
 _DEFAULT_MAX_STAGNANT_ATTEMPTS = 3
 
+# Single source of truth for static prompt tool schemas (100% 1:1 with CodingWorkspaceTools.dispatch + codegraph + finish).
+PROMPT_TOOL_SCHEMAS: dict[str, tuple[str, ...]] = {
+    # Workspace read/search tools
+    "list_files": ("subdir", "limit"),
+    "search_code": ("pattern", "subdir", "max_hits"),
+    "read_file": ("path", "start_line", "end_line"),
+    "git_diff_summary": (),
+    # Workspace mutating tools (blocked until Turn-1 graph_blast_radius runs)
+    "edit_file": ("path", "old_text", "new_text"),
+    "create_file": ("path", "content"),
+    "write_file": ("path", "content"),
+    "delete_file": ("path",),
+    "move_file": ("src", "dst"),
+    "revert_file": ("path",),
+    # Build, test, read-only issue lookup, and fork/self PR creation
+    "run_build_and_test": ("command_kind", "target", "timeout_sec"),
+    "fetch_open_issues": ("repo", "limit"),
+    "create_branch_commit_pr": (
+        "target_repo",
+        "branch",
+        "commit_message",
+        "pr_title",
+        "pr_body",
+        "base_branch",
+        "dry_run",
+    ),
+    # rul-codegraph MCP tools
+    "graph_blast_radius": ("query_text",),
+    "graph_lookup": ("name",),
+    "semantic_search": ("query_text",),
+    # Loop termination
+    "finish": ("succeeded", "summary"),
+}
+
+_SCHEMA_LINES = "\n".join(
+    f"- {name}({', '.join(keys)})" if keys else f"- {name}()"
+    for name, keys in PROMPT_TOOL_SCHEMAS.items()
+)
+
+# 100% IMMUTABLE static system prompt — zero timestamps, UUIDs, or turn counters (preserves V05 >= 95% KV cache).
+STATIC_SYSTEM_PROMPT: str = (
+    "You are agent-spec-maintainer, the autonomous Python OSS Maintainer Agent for Oracle Agent Spec.\n"
+    "Respond ONLY with ONE raw JSON object:\n"
+    '  {"action":"tools","calls":[{"name":"<tool>","args":{...}}]}\n'
+    '  or {"action":"finish","succeeded":true|false,"summary":"..."}\n\n'
+    "REPOSITORY CONTEXT:\n"
+    "- upstream_repo: oracle/agent-spec (READ-ONLY, upstream_automation: false; NEVER push/comment/open PR upstream)\n"
+    "- fork_repo: tuannx/agent-spec (writable fork target for arcade-improve and bug-fix)\n"
+    "- self_repo: AIKitLLC/agent-spec-maintainer (writable target for dogfood-self)\n\n"
+    "BUILD & TEST COMMANDS:\n"
+    "- PYTHONPATH=. pytest -q\n"
+    "- python3 -m unittest discover -s tests -v\n"
+    "- ruff check --select F,I,W,E4,E7,E9 agentspec_maintainer rul_codegraph_mcp\n"
+    "- python3 -m compileall -q agentspec_maintainer rul_codegraph_mcp\n\n"
+    "MANDATORY INVARIANTS:\n"
+    "- Turn 1 MUST call graph_blast_radius before any mutating tool.\n"
+    "- Never repeat unchanged read_file contents referenced by [cache-ref: ...].\n"
+    "- Stagnation early-stop: after 3 consecutive non-improving/invalid/empty turns, stop cleanly, record diagnosis, and rotate to the next target.\n"
+    "- Preserve lossless AgentSpec serialize->deserialize->serialize roundtrip, pyagentspec<->tsagentspec parity, AST Bandit security, and 0 new runtime import cycles (excluding TYPE_CHECKING).\n\n"
+    "TOOL ARGUMENT SCHEMAS:\n"
+    f"{_SCHEMA_LINES}"
+)
+
 
 @dataclass(frozen=True)
 class OptimizationTask:
@@ -216,16 +279,9 @@ class AgentSpecCodeOptimizerAgent:
 
     def run(self, task: OptimizationTask, *, mode: str = "arcade-improve") -> OptimizerRunResult:
         """Execute batched tool loop with immutable static prefix, 1-line cursor, read dedup, and stagnation guard."""
-        system_msg = (
-            "You are agent-spec-maintainer. Respond ONLY with ONE raw JSON object: "
-            '{"action":"tools","calls":[{"name":"...","args":{...}}]} '
-            'or {"action":"finish","succeeded":true,"summary":"..."}. '
-            "Turn 1 MUST call graph_blast_radius before any write tool. "
-            "Never repeat unchanged read_file contents referenced by [cache-ref: ...]."
-        )
         # Immutable static prefix — never mutated across turns so KV-prefix cache stays hot (>=95%).
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": system_msg},
+            {"role": "system", "content": STATIC_SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": (

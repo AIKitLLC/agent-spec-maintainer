@@ -32,9 +32,20 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 REAL_FORK_BASELINE_CYCLES = 4
 
 
-def _build_offline_diagnosis_llm(mode: str):
-    """Deterministic read-only 2-turn planner used when no live LLM API key is configured."""
+def _build_offline_diagnosis_llm(
+    mode: str,
+    *,
+    dry_run: bool = False,
+    api_key_configured: bool = False,
+):
+    """Deterministic read-only 2-turn planner used for dry-run or unconfigured LLM key."""
     state = {"turn": 0}
+    if dry_run and api_key_configured:
+        reason = "dry_run=True (live LLM call skipped)"
+    elif dry_run and not api_key_configured:
+        reason = "dry_run=True and DEEPSEEK_API_KEY not configured"
+    else:
+        reason = "DEEPSEEK_API_KEY not configured"
 
     def _call(_messages: list[dict[str, str]]) -> str:
         state["turn"] += 1
@@ -52,7 +63,7 @@ def _build_offline_diagnosis_llm(mode: str):
             {
                 "action": "finish",
                 "succeeded": False,
-                "summary": f"Offline read-only diagnosis completed for mode={mode} (DEEPSEEK_API_KEY not configured).",
+                "summary": f"Offline read-only diagnosis completed for mode={mode} ({reason}).",
             }
         )
 
@@ -206,7 +217,11 @@ def main(argv: list[str] | None = None) -> int:
             llm_call = lambda msgs: llm_client.chat_completion(msgs).content  # noqa: E731
             llm_mode = "live-deepseek-flash"
         else:
-            llm_call = _build_offline_diagnosis_llm(args.mode)
+            llm_call = _build_offline_diagnosis_llm(
+                args.mode,
+                dry_run=args.dry_run,
+                api_key_configured=llm_cfg.api_key_configured,
+            )
             llm_mode = "offline-diagnosis"
 
         def _cg_handler(name: str, cg_args: dict[str, Any]) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-# Links a local tuannx/agent-spec checkout (AGENTSPEC_FORK_DIR) into .dogfood-venv
+# Links a local AIKitLLC/agent-spec checkout (AGENTSPEC_FORK_DIR) into .dogfood-venv
 # and runs selfcheck / rebuild-and-rerun (gen N -> gen N+1 with fail-closed rollback).
 set -euo pipefail
 
@@ -53,7 +53,7 @@ PYTHON_BIN="python3"
 
 if [[ "$MODE" == "link" ]]; then
   if [[ -z "$FORK_DIR" || ! -d "$FORK_DIR/pyagentspec" ]]; then
-    echo "ERROR: AGENTSPEC_FORK_DIR (or --fork-dir) must point to a tuannx/agent-spec checkout containing pyagentspec/" >&2
+    echo "ERROR: AGENTSPEC_FORK_DIR (or --fork-dir) must point to a AIKitLLC/agent-spec checkout containing pyagentspec/" >&2
     exit 1
   fi
   if ! command -v uv >/dev/null 2>&1; then

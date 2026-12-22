@@ -18,7 +18,7 @@
 
 ## 2. Vital Gates, Extended Gates & Custom AgentSpec Gates
 
-All **12 canonical Vital Gates**, **2 Extended Blocking Gates**, and **3 Custom AgentSpec Gates** must pass for `auto/arcade-*` or `auto/fix-*` fork auto-merge eligibility on `tuannx/agent-spec`.
+All **12 canonical Vital Gates**, **2 Extended Blocking Gates**, and **3 Custom AgentSpec Gates** must pass for `auto/arcade-*` or `auto/fix-*` fork auto-merge eligibility on `AIKitLLC/agent-spec`.
 
 | Gate / Metric | Canonical ID | Before | After | Delta | Passed? | Evidence / Artifact Path |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ All **12 canonical Vital Gates**, **2 Extended Blocking Gates**, and **3 Custom 
 
 ## 4. Merge & Upstream Governance Checklist
 
-- [ ] **Fork-Only Auto-Merge**: Target is `tuannx/agent-spec` (`auto/arcade-*` or `auto/fix-*`), NEVER `oracle/agent-spec`.
+- [ ] **Fork-Only Auto-Merge**: Target is `AIKitLLC/agent-spec` (`auto/arcade-*` or `auto/fix-*`), NEVER `oracle/agent-spec`.
 - [ ] **Upstream Protection**: Zero automated writes, PRs, issues, or comments sent to `oracle/agent-spec`.
 - [ ] **Workflow Triggers**: `maintainer-loop.yml` uses manual `workflow_dispatch` only (no `schedule` / `cron`).
 - [ ] **Secrets Hygiene**: Zero real secrets or literal secret-like prefixes committed.

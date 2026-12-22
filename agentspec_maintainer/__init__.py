@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Standalone self-dogfooding maintainer for oracle/agent-spec (fork: tuannx/agent-spec)."""
+"""Standalone self-dogfooding maintainer for oracle/agent-spec (fork: AIKitLLC/agent-spec)."""
 
 from .fork_pr_reviewer import (
     ALL_REQUIRED_GATE_IDS,

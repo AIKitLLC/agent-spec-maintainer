@@ -155,7 +155,7 @@ class WorkspaceToolsTest(unittest.TestCase):
             self.assertIn("ALLOWED_PR_REPOS", blocked_unknown.message)
 
             dry = tools.create_branch_commit_pr(
-                target_repo="tuannx/agent-spec",
+                target_repo="AIKitLLC/agent-spec",
                 branch="auto/arcade-parity",
                 commit_message="chore: improve parity",
                 pr_title="Improve parity",
@@ -174,7 +174,7 @@ class WorkspaceToolsTest(unittest.TestCase):
 
             def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
                 seen_cmds.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/tuannx/agent-spec/pull/99\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/AIKitLLC/agent-spec/pull/99\n", stderr="")
 
             live = tools.create_branch_commit_pr(
                 target_repo="AIKitLLC/agent-spec-maintainer",

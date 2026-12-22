@@ -1,6 +1,6 @@
 # Copyright 2026 AI Kit LLC.
 # Licensed under the Apache License, Version 2.0.
-"""Fork-only PR review and merge eligibility gatekeeper for `tuannx/agent-spec`."""
+"""Fork-only PR review and merge eligibility gatekeeper for `AIKitLLC/agent-spec`."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from .gates import GATE_PY_TS_PARITY, GATE_SECURITY_BANDIT, GATE_SERDE
 
-ALLOWED_FORK_REPO = "tuannx/agent-spec"
+ALLOWED_FORK_REPO = "AIKitLLC/agent-spec"
 FORBIDDEN_UPSTREAM_REPO = "oracle/agent-spec"
 ALLOWED_BRANCH_PREFIXES = ("auto/arcade-", "auto/fix-")
 

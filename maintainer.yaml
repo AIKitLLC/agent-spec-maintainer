@@ -95,6 +95,8 @@ gates:
     max_changed_lines_per_task: 2000
     max_changed_files_hard_cap: 100
     max_changed_lines_hard_cap: 2000
+    max_stagnant_attempts: 3
+    min_cache_hit_rate_pct: 95.0
     max_blast_radius_nodes: 800
     min_codegraph_calls: 2
   custom_gates:

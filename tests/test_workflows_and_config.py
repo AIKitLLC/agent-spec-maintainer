@@ -68,11 +68,14 @@ class WorkflowsAndConfigTest(unittest.TestCase):
             "selfcheck",
             "sync-fork",
             "arcade-improve",
+            "bug-fix",
             "bug-fix-scaffold",
+            "dogfood-self",
             "self-rebuild-rerun",
             "speed-loop",
         ):
             self.assertIn(f"- {mode}", loop_text)
+        self.assertIn("agentspec_maintainer.vitals_ratchet", loop_text)
         self.assertIn("DEEPSEEK_API_KEY", loop_text)
         self.assertIn("OPENROUTER_API_KEY", loop_text)
         self.assertIn("GEMINI_API_KEY", loop_text)
@@ -84,6 +87,11 @@ class WorkflowsAndConfigTest(unittest.TestCase):
         self.assertNotIn("muse-" + "ember", loop_text)
         self.assertIn("out/", loop_text)
         self.assertIn("GITHUB_STEP_SUMMARY", loop_text)
+
+        pr_tpl = (REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        self.assertIn("20-Vital Scorecard", pr_tpl)
+        self.assertIn("V05", pr_tpl)
+        self.assertIn("V12", pr_tpl)
         # Ensure zero unsafe ${{ inputs.* }} interpolation inside run: lines
         in_run = False
         run_indent = 0

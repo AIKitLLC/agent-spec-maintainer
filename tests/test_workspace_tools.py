@@ -75,6 +75,120 @@ class WorkspaceToolsTest(unittest.TestCase):
             self.assertTrue(tools.revert_file("pkg/internal/a.py").ok)
             self.assertFalse((sub / "a.py").exists())
 
+    def test_write_file_and_run_build_and_test_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = CodingWorkspaceTools(root, allowed_prefix="pkg")
+            self.assertTrue(tools.write_file("pkg/new_mod.py", "VAL = 1\n").ok)
+            self.assertTrue(tools.write_file("pkg/new_mod.py", "VAL = 2\n").ok)
+            self.assertIn("VAL = 2", tools.read_file("pkg/new_mod.py").message)
+
+            bad_cmd = tools.run_build_and_test("rm -rf /")
+            self.assertFalse(bad_cmd.ok)
+            self.assertIn("Disallowed", bad_cmd.message)
+
+            escape = tools.run_build_and_test("compileall", target="../outside")
+            self.assertFalse(escape.ok)
+            self.assertIn("escapes sandbox", escape.message)
+
+            ok_compile = tools.run_build_and_test("compileall", target="pkg")
+            self.assertTrue(ok_compile.ok, ok_compile.message)
+
+    def test_fetch_open_issues_filters_pull_requests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = CodingWorkspaceTools(tmp)
+
+            def fake_get(_url: str):
+                return (
+                    200,
+                    [
+                        {"number": 42, "title": "Fix parity bug", "state": "open", "labels": [{"name": "bug"}], "html_url": "https://example.invalid/42"},
+                        {"number": 43, "title": "Draft PR", "state": "open", "pull_request": {}, "html_url": "https://example.invalid/43"},
+                    ],
+                    "",
+                )
+
+            res = tools.fetch_open_issues("oracle/agent-spec", limit=10, http_get=fake_get)
+            self.assertTrue(res.ok, res.message)
+            self.assertIn('"count": 1', res.message)
+            self.assertIn("Fix parity bug", res.message)
+            self.assertNotIn("Draft PR", res.message)
+
+    def test_create_branch_commit_pr_blocks_upstream_and_emits_7axis_20vitals(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args: str) -> None:
+                res = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            git("init")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test User")
+            (root / "pkg").mkdir()
+            (root / "pkg" / "mod.py").write_text("X = 1\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "init")
+            (root / "pkg" / "mod.py").write_text("X = 2\n", encoding="utf-8")
+
+            tools = CodingWorkspaceTools(root, allowed_prefix="pkg")
+            blocked_up = tools.create_branch_commit_pr(
+                target_repo="oracle/agent-spec",
+                branch="auto/fix-1",
+                commit_message="fix",
+                pr_title="fix",
+                dry_run=True,
+            )
+            self.assertFalse(blocked_up.ok)
+            self.assertIn("read-only", blocked_up.message)
+
+            blocked_unknown = tools.create_branch_commit_pr(
+                target_repo="someone/other-repo",
+                branch="auto/fix-1",
+                commit_message="fix",
+                pr_title="fix",
+                dry_run=True,
+            )
+            self.assertFalse(blocked_unknown.ok)
+            self.assertIn("ALLOWED_PR_REPOS", blocked_unknown.message)
+
+            dry = tools.create_branch_commit_pr(
+                target_repo="tuannx/agent-spec",
+                branch="auto/arcade-parity",
+                commit_message="chore: improve parity",
+                pr_title="Improve parity",
+                dry_run=True,
+                vitals_before={"composite_score": 85.0, "kv_prefix_cache_hit_rate_pct": 22.0},
+                vitals_after={"composite_score": 95.0, "kv_prefix_cache_hit_rate_pct": 96.5},
+            )
+            self.assertTrue(dry.ok, dry.message)
+            payload = json.loads(dry.message)
+            self.assertTrue(payload["dry_run"])
+            self.assertIn("Seven Mandatory Axes", payload["pr_body"])
+            self.assertIn("20-Vital Scorecard", payload["pr_body"])
+            self.assertIn("95.00", payload["pr_body"])
+
+            seen_cmds: list[list[str]] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                seen_cmds.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/tuannx/agent-spec/pull/99\n", stderr="")
+
+            live = tools.create_branch_commit_pr(
+                target_repo="AIKitLLC/agent-spec-maintainer",
+                branch="auto/arcade-self-1",
+                commit_message="chore: self improve",
+                pr_title="Self improve",
+                dry_run=False,
+                cmd_runner=fake_runner,
+            )
+            self.assertTrue(live.ok, live.message)
+            self.assertIn("pull/99", live.message)
+            pr_cmd = next(c for c in seen_cmds if c[0] == "gh")
+            self.assertNotIn("--draft", pr_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

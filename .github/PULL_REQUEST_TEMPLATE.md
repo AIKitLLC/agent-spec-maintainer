@@ -40,7 +40,19 @@ All **12 canonical Vital Gates**, **2 Extended Blocking Gates**, and **3 Custom 
 | Custom: `pyagentspec <-> tsagentspec` Parity | `GATE-CUSTOM-AGENTSPEC-PY-TS-SCHEMA-PARITY` | | | | [ ] | |
 | Custom: AST Bandit Security | `GATE-CUSTOM-AGENTSPEC-SECURITY-BANDIT` | | | | [ ] | |
 
-## 3. Merge & Upstream Governance Checklist
+## 3. 20-Vital Scorecard (Before -> After -> Delta)
+
+| Vital / Aggregate | Before | After | Delta | Target |
+| --- | ---: | ---: | ---: | --- |
+| **Composite Score (`V01..V20`)** | | | | `>= baseline` |
+| **KV-Prefix Cache (`V05`)** | | | | `>= 95.0%` |
+| **CI Cache Hit (`V12`)** | | | | `>= 95.0%` |
+| **Redteam Doctrine (`V17`)** | | | | `100.0` (no regress) |
+| **Defect Invariants (`V18`)** | | | | `100.0` (no regress) |
+
+- **Artifact:** `out/vitals.json` / `triage-state/vitals-baseline.json` (`python3 -m agentspec_maintainer.vitals_ratchet --enforce-ratchet`)
+
+## 4. Merge & Upstream Governance Checklist
 
 - [ ] **Fork-Only Auto-Merge**: Target is `tuannx/agent-spec` (`auto/arcade-*` or `auto/fix-*`), NEVER `oracle/agent-spec`.
 - [ ] **Upstream Protection**: Zero automated writes, PRs, issues, or comments sent to `oracle/agent-spec`.

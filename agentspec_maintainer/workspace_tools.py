@@ -30,7 +30,7 @@ HARD_MAX_CHANGED_LINES = 2000
 FORBIDDEN_UPSTREAM_REPO = "oracle/agent-spec"
 ALLOWED_PR_REPOS: frozenset[str] = frozenset(
     {
-        "tuannx/agent-spec",
+        "AIKitLLC/agent-spec",
         "AIKitLLC/agent-spec-maintainer",
     }
 )

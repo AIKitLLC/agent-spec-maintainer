@@ -88,7 +88,7 @@ class ToolAndContextParityTest(unittest.TestCase):
             "oracle/agent-spec",
             "READ-ONLY",
             "upstream_automation: false",
-            "tuannx/agent-spec",
+            "AIKitLLC/agent-spec",
             "AIKitLLC/agent-spec-maintainer",
             "pytest -q",
             "ruff check",
@@ -114,8 +114,9 @@ class ToolAndContextParityTest(unittest.TestCase):
             "muse-" + "ember",
             "META_" + "API_KEY",
             "MODEL_" + "API_KEY",
+            "tuannx/" + "agent-spec",
         )
-        # Check exact repo slug boundary so "tuannx/agent-spec" is allowed while the old fork slug is banned.
+        # Check exact repo slug boundary for retired personal fork slugs.
         stale_fork_re = re.compile(r"tuannx/" + r"agents(?![A-Za-z0-9_-])")
         for path in sorted(REPO_ROOT.rglob("*")):
             if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
@@ -123,7 +124,7 @@ class ToolAndContextParityTest(unittest.TestCase):
             if path.suffix.lower() not in {".py", ".yaml", ".yml", ".md", ".json", ".toml", ".sh"}:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            for token in banned[:3]:
+            for token in banned:
                 self.assertNotIn(token, text, f"Stale token {token!r} in {path}")
             self.assertIsNone(stale_fork_re.search(text), f"Stale fork slug in {path}")
 

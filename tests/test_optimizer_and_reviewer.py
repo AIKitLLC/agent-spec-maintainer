@@ -82,7 +82,7 @@ class OptimizerAndReviewerTest(unittest.TestCase):
     def test_fork_pr_reviewer_blocks_upstream_and_missing_gates_approves_green_fork(self) -> None:
         all_green = {gid: True for gid in ALL_REQUIRED_GATE_IDS}
         ok = ForkPrCandidate(
-            repo="tuannx/agent-spec",
+            repo="AIKitLLC/agent-spec",
             pr_number=12,
             head_ref="auto/arcade-parity-1",
             head_sha="abcdef1234567890",

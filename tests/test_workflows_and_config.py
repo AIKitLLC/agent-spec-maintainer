@@ -22,7 +22,7 @@ class WorkflowsAndConfigTest(unittest.TestCase):
         self.assertEqual(cfg["lang_tag"], "PY")
         self.assertEqual(cfg["maintainer_repo"], "AIKitLLC/agent-spec-maintainer")
         self.assertEqual(cfg["upstream_repo"], "oracle/agent-spec")
-        self.assertEqual(cfg["fork_repo"], "tuannx/agent-spec")
+        self.assertEqual(cfg["fork_repo"], "AIKitLLC/agent-spec")
         self.assertIs(cfg["upstream_automation"], False)
 
         llm = cfg["llm_provider"]

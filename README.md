@@ -1,6 +1,6 @@
 # agent-spec-maintainer
 
-Autonomous, self-dogfooding Python 3.12 maintainer for [`oracle/agent-spec`](https://github.com/oracle/agent-spec) (fork: `tuannx/agent-spec`, upstream strictly read-only).
+Autonomous, self-dogfooding Python 3.12 maintainer for [`oracle/agent-spec`](https://github.com/oracle/agent-spec) (fork: `AIKitLLC/agent-spec`, upstream strictly read-only).
 
 Registered in the central hub [`AIKitLLC/oss-maintainer-agent`](https://github.com/AIKitLLC/oss-maintainer-agent).
 
@@ -11,7 +11,7 @@ Registered in the central hub [`AIKitLLC/oss-maintainer-agent`](https://github.c
 - **`rul-codegraph` MCP client (`rul_codegraph_mcp/client.py`)**: Stdlib stdio JSON-RPC 2.0 client (`lang="python"`, mandatory Turn-1 `graph_blast_radius`, `graph_lookup`, `semantic_search` / `doc_search`, secret env scrubbing, `codegraph-receipt.json`).
 - **DeepSeek Flash LLM client (`rul_codegraph_mcp/deepseek_llm.py`)**: OpenAI-compatible `POST https://api.deepseek.com/v1/chat/completions`, `deepseek-flash` (`OSM_DEEPSEEK_MODELS` / `DEEPSEEK_MODEL`), `DEEPSEEK_API_KEY`, `max_tokens: 262144`, omitting `response_format`, plus OpenRouter `:free` and Gemini fallback.
 - **Autonomous optimizer (`agentspec_maintainer/optimizer_agent.py`)**: Batched JSON tool loop with Turn-1 code-graph enforcement, package-subtree cooldown, and Reflector lesson distillation.
-- **Fork PR reviewer (`agentspec_maintainer/fork_pr_reviewer.py`)**: Fork-only (`tuannx/agent-spec`, `auto/arcade-*` / `auto/fix-*`) gate evaluation requiring 12 Vital + 2 Extended + 3 Custom gates green before merge eligibility. Never touches upstream.
+- **Fork PR reviewer (`agentspec_maintainer/fork_pr_reviewer.py`)**: Fork-only (`AIKitLLC/agent-spec`, `auto/arcade-*` / `auto/fix-*`) gate evaluation requiring 12 Vital + 2 Extended + 3 Custom gates green before merge eligibility. Never touches upstream.
 - **Inbound stdio MCP server (`agentspec_maintainer/osm_mcp_server.py`)**: Exposes all 6 `osm.*` tools (`osm.list_pairs`, `osm.detect_drift`, `osm.run_dogfood_selfcheck`, `osm.self_rebuild_rerun`, `osm.cross_compare`, `osm.query_lessons`).
 - **Self-rebuild lifecycle (`scripts/link-fork-agent-spec.sh`, `rul_codegraph_mcp/self_rebuild.py`)**: Detects drift on `AGENTSPEC_FORK_DIR`, installs editable `pyagentspec` / validates `tsagentspec`, advances `gen N -> gen N+1`, re-runs all gates, and rolls back fail-closed on failure.
 

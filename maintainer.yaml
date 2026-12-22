@@ -4,7 +4,7 @@ language: "python"
 lang_tag: "PY"
 maintainer_repo: "AIKitLLC/agent-spec-maintainer"
 upstream_repo: "oracle/agent-spec"
-fork_repo: "tuannx/agent-spec"
+fork_repo: "AIKitLLC/agent-spec"
 upstream_automation: false
 
 llm_provider:

@@ -39,7 +39,7 @@ def build_maintainer_agent_spec(generation: int = 0) -> dict[str, Any]:
         "id": "oss-maintainer-agent-agentspec",
         "name": "OSS Maintainer Agent (Agent Spec Self-Host)",
         "description": (
-            "Maintains oracle/agent-spec (tuannx/agent-spec) using rul-codegraph MCP "
+            "Maintains oracle/agent-spec (AIKitLLC/agent-spec) using rul-codegraph MCP "
             "blast-radius analysis and the 12 Vital Gates."
         ),
         "system_prompt": (
@@ -104,7 +104,7 @@ def build_maintainer_agent_spec(generation: int = 0) -> dict[str, Any]:
             "project": "agent-spec",
             "maintainer_repo": "AIKitLLC/agent-spec-maintainer",
             "upstream_repo": "oracle/agent-spec",
-            "fork_repo": "tuannx/agent-spec",
+            "fork_repo": "AIKitLLC/agent-spec",
         },
     }
 

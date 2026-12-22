@@ -79,7 +79,7 @@ def _resolve_tasks(mode: str, issue_number: str) -> list[OptimizationTask]:
             OptimizationTask(
                 task_id=f"bug-fix-{label}",
                 module="pyagentspec/src/pyagentspec",
-                summary=f"Investigate and fix upstream oracle/agent-spec#{issue_number or 'triage'} on fork tuannx/agent-spec.",
+                summary=f"Investigate and fix upstream oracle/agent-spec#{issue_number or 'triage'} on fork AIKitLLC/agent-spec.",
                 seed_query=f"AgentSpec issue {issue_number or 'serialization parity'}",
             )
         ]
@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         target_repo = (
             "AIKitLLC/agent-spec-maintainer"
             if args.mode == "dogfood-self"
-            else "tuannx/agent-spec"
+            else "AIKitLLC/agent-spec"
         )
         ws = CodingWorkspaceTools(target_root)
         llm_cfg = resolve_deepseek_llm_config()

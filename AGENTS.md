@@ -5,7 +5,7 @@ Hard invariants for agents working in this repository.
 ## 1. Repository Role & Upstream Safety
 
 - **Maintainer repo:** `AIKitLLC/agent-spec-maintainer` (central hub registry: `AIKitLLC/oss-maintainer-agent`).
-- **Target fork (writes allowed only on `auto/arcade-*` / `auto/fix-*` after all gates pass):** `tuannx/agent-spec`.
+- **Target fork (writes allowed only on `auto/arcade-*` / `auto/fix-*` after all gates pass):** `AIKitLLC/agent-spec`.
 - **Upstream (`oracle/agent-spec`):** **100% READ-ONLY** (`upstream_automation: false`). Never open PRs, post comments, push branches, or send automated writes upstream without explicit owner (`tuannx`) approval and DCO sign-off.
 - **No unapproved schedules:** `.github/workflows/maintainer-loop.yml` is manual `workflow_dispatch` only — zero `cron` / `schedule` triggers.
 

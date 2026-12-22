@@ -67,7 +67,7 @@ STATIC_SYSTEM_PROMPT: str = (
     '  or {"action":"finish","succeeded":true|false,"summary":"..."}\n\n'
     "REPOSITORY CONTEXT:\n"
     "- upstream_repo: oracle/agent-spec (READ-ONLY, upstream_automation: false; NEVER push/comment/open PR upstream)\n"
-    "- fork_repo: tuannx/agent-spec (writable fork target for arcade-improve and bug-fix)\n"
+    "- fork_repo: AIKitLLC/agent-spec (writable fork target for arcade-improve and bug-fix)\n"
     "- self_repo: AIKitLLC/agent-spec-maintainer (writable target for dogfood-self)\n\n"
     "BUILD & TEST COMMANDS:\n"
     "- PYTHONPATH=. pytest -q\n"

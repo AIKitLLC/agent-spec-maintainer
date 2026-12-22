@@ -49,7 +49,7 @@ class OsmMcpServerTest(unittest.TestCase):
         pair = pairs_resp["result"]["structuredContent"]["pairs"][0]
         self.assertEqual(pair["id"], "agent-spec")
         self.assertEqual(pair["upstream_repo"], "oracle/agent-spec")
-        self.assertEqual(pair["fork_repo"], "tuannx/agent-spec")
+        self.assertEqual(pair["fork_repo"], "AIKitLLC/agent-spec")
         self.assertFalse(pair["upstream_automation"])
 
         selfcheck_resp = server.handle_request(

@@ -1,7 +1,7 @@
 name: AgentSpec Maintainer Loop
 
 # Strictly manual dispatch ONLY — zero cron/schedule triggers.
-# Target fork: tuannx/agent-spec. Upstream (oracle/agent-spec) is 100% read-only
+# Target fork: AIKitLLC/agent-spec. Upstream (oracle/agent-spec) is 100% read-only
 # (upstream_automation: false).
 on:
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"
       UPSTREAM_REPO: "oracle/agent-spec"
-      FORK_REPO: "tuannx/agent-spec"
+      FORK_REPO: "AIKitLLC/agent-spec"
       UPSTREAM_AUTOMATION: "false"
       MAINTAINER_MODE: ${{ inputs.mode }}
       MAINTAINER_ISSUE_NUMBER: ${{ inputs.issue_number }}
@@ -80,7 +80,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Checkout target fork (tuannx/agent-spec) when mode needs source tree
+      - name: Checkout target fork (AIKitLLC/agent-spec) when mode needs source tree
         if: >-
           inputs.mode == 'sync-fork' ||
           inputs.mode == 'arcade-improve' ||
@@ -90,7 +90,7 @@ jobs:
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tuannx/agent-spec
+          repository: AIKitLLC/agent-spec
           path: target-fork
           persist-credentials: false
           fetch-depth: 1

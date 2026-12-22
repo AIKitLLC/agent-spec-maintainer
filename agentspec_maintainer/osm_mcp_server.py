@@ -99,7 +99,7 @@ class OsmMcpServer:
                         "lang_tag": cfg.get("lang_tag", "PY"),
                         "maintainer_repo": cfg.get("maintainer_repo", "AIKitLLC/agent-spec-maintainer"),
                         "upstream_repo": cfg.get("upstream_repo", "oracle/agent-spec"),
-                        "fork_repo": cfg.get("fork_repo", "tuannx/agent-spec"),
+                        "fork_repo": cfg.get("fork_repo", "AIKitLLC/agent-spec"),
                         "upstream_automation": False,
                     }
                 ]
